@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-11-30
 
 - **Settings** (DooTube → Settings…, ⌘,): a native window with General, Playback, Appearance, and Beta tabs. New choices: the section to open in (YouTube, Music, or the last one used), checking for updates automatically, the Dock badge, the Up Next countdown (3, 5, or 10 seconds), keeping playback going while the window is hidden, an accent color (Ambient, Teal, Amber, Violet, Rose, Ocean, or Lime), Reduce motion (also on when macOS reduces motion), and hiding Shorts shelves. Existing menu toggles (resume, quality, Focus Mode, Play Up Next automatically, Music in the menu bar) appear there too and stay in step with the menus.
 - **Beta** features, each off until turned on in Settings → Beta:
