@@ -2,24 +2,32 @@
 mod account;
 mod cinema_bar;
 mod core;
+mod effects;
 mod google_domains;
 mod lifecycle;
+mod lists;
+mod mini_player;
+mod motion;
 mod navigation;
 mod notices;
 mod page_state;
+mod palette;
 mod panes;
+mod playback;
 mod queue;
 mod sidebar;
 mod status_item;
 mod suggestions;
 mod ui;
+mod updates;
 mod web;
 mod window;
 
 use block2::RcBlock;
 use core::{
-    AppState, Navigation, clean_page_title, is_google_sign_in_url, is_music_url,
-    is_supported_youtube_url, load_state, parse_input, resume_point, save_state, video_id,
+    AppState, DEFAULT_LIST, Navigation, clean_page_title, is_google_sign_in_url, is_music_url,
+    is_newer_version, is_supported_youtube_url, load_state, parse_input, resume_point, save_state,
+    video_id,
 };
 use dispatch2::DispatchQueue;
 use objc2::{
@@ -128,6 +136,9 @@ enum Row {
     EmptyHint,
 }
 
+/// An sRGB color, each channel 0…1.
+type Rgb = (f64, f64, f64);
+
 /// Saved Up Next state. `Err` means the file was unreadable: it is left untouched and edits are blocked.
 type Queue = Result<AppState, String>;
 
@@ -193,6 +204,28 @@ struct AppIvars {
     window_minimized: Cell<bool>,
     window_closed: Cell<bool>,
     queue: RefCell<Queue>,
+    /// The drawer's heading: the open list's name.
+    queue_title: OnceCell<Retained<NSTextField>>,
+    /// Up Next → Lists, rebuilt whenever the lists change.
+    lists_menu: OnceCell<Retained<NSMenu>>,
+    /// Links handed to DooTube before its window was built.
+    pending_links: RefCell<Vec<String>>,
+    /// The sleep timer: 0 off, minutes, or [`playback::SLEEP_END_OF_TRACK`].
+    sleep_choice: Cell<isize>,
+    /// The Music track the end-of-track timer waits out.
+    sleep_track: RefCell<Option<String>>,
+    mini_player: OnceCell<mini_player::MiniPlayer>,
+    /// A newer release's version, once GitHub reported one.
+    update_available: RefCell<Option<String>>,
+    /// The image the chrome's accent comes from, and accents found so far by image URL
+    /// (`None` for a gray image).
+    accent_source: RefCell<Option<String>>,
+    accents: RefCell<HashMap<String, Option<Rgb>>>,
+    /// The gap a dragged Up Next row was last over, for one haptic tap per gap.
+    drop_row: Cell<NSInteger>,
+    /// Up Next is open (its panel may still be fading out).
+    queue_open: Cell<bool>,
+    palette: OnceCell<palette::Palette>,
 }
 
 /// Seconds for the video zoom into and out of fullscreen.
@@ -402,6 +435,17 @@ define_class!(
         fn did_finish_launching(&self, _notification: &NSNotification) {
             self.build_window();
             self.update_music_status_item();
+            let app = NSApplication::sharedApplication(self.mtm());
+            let _: () = unsafe { msg_send![&app, setServicesProvider: self] };
+            self.check_for_updates_on_launch();
+        }
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            for url in urls.iter() {
+                if let Some(text) = url.absoluteString() {
+                    self.open_link(&text.to_string());
+                }
+            }
         }
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
@@ -567,7 +611,9 @@ define_class!(
                 Some(PageMessage::VideoEnded { url })
                     if self.mode_of(&web) == Some(Mode::YouTube) && is_youtube_main_frame(message) =>
                 {
-                    self.on_video_ended(&url);
+                    if !self.sleep_at_video_end() {
+                        self.on_video_ended(&url);
+                    }
                 }
                 Some(PageMessage::ContextLink { url, title })
                     if is_youtube_main_frame(message) || is_music_main_frame(message) =>
@@ -579,10 +625,16 @@ define_class!(
                 {
                     self.on_now_playing(track);
                 }
+                Some(PageMessage::MusicProgress { position, duration })
+                    if self.mode_of(&web) == Some(Mode::Music) && is_music_main_frame(message) =>
+                {
+                    self.on_music_progress(position, duration);
+                }
                 Some(PageMessage::AccountIdentity { .. })
                 | Some(PageMessage::ContextLink { .. })
                 | Some(PageMessage::Fullscreen { .. })
                 | Some(PageMessage::NowPlaying(_))
+                | Some(PageMessage::MusicProgress { .. })
                 | Some(PageMessage::Progress { .. })
                 | Some(PageMessage::VideoEnded { .. })
                 | None => {}
@@ -613,8 +665,18 @@ define_class!(
 
     unsafe impl NSWindowDelegate for AppDelegate {
         #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _notification: &NSNotification) {
-            self.on_window_close();
+        fn window_will_close(&self, notification: &NSNotification) {
+            if notification.object().is_some_and(|window| self.is_mini_player(&window)) {
+                self.on_mini_player_close();
+            } else {
+                self.on_window_close();
+            }
+        }
+        #[unsafe(method(windowDidMove:))]
+        fn window_did_move(&self, notification: &NSNotification) {
+            if notification.object().is_some_and(|window| self.is_mini_player(&window)) {
+                self.on_mini_player_moved();
+            }
         }
         #[unsafe(method(windowDidMiniaturize:))]
         fn window_did_miniaturize(&self, _notification: &NSNotification) {
@@ -683,6 +745,7 @@ define_class!(
         ) -> NSDragOperation {
             match self.drop_target(table, info, row) {
                 Some(_) => {
+                    self.haptic_for_drop_row(row);
                     // Always a gap between rows, never onto a row.
                     table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
                     NSDragOperation::Move
@@ -698,8 +761,12 @@ define_class!(
             row: NSInteger,
             _operation: NSTableViewDropOperation,
         ) -> bool {
+            self.ivars().drop_row.set(-1);
             match self.drop_target(table, info, row) {
-                Some((from, to)) => self.change_queue(|state| state.move_item(from, to)),
+                Some((from, to)) => {
+                    self.haptic(objc2_app_kit::NSHapticFeedbackPattern::LevelChange);
+                    self.change_queue(|state| state.move_item(from, to))
+                }
                 None => false,
             }
         }
@@ -707,8 +774,10 @@ define_class!(
 
     unsafe impl NSControlTextEditingDelegate for AppDelegate {
         #[unsafe(method(controlTextDidChange:))]
-        fn control_text_did_change(&self, _notification: &NSNotification) {
-            if let Some(bar) = self.ivars().bar.get() {
+        fn control_text_did_change(&self, notification: &NSNotification) {
+            if notification.object().is_some_and(|field| self.is_palette_field(&field)) {
+                self.filter_command_palette();
+            } else if let Some(bar) = self.ivars().bar.get() {
                 self.search_text_changed(bar.search.stringValue().to_string());
             }
         }
@@ -718,8 +787,12 @@ define_class!(
         }
         // NSTextView in AppKit's declaration; only its pointer passes through here.
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn control_do_command(&self, _control: &NSControl, _text_view: &NSText, command: Sel) -> bool {
-            self.search_command(command)
+        fn control_do_command(&self, control: &NSControl, _text_view: &NSText, command: Sel) -> bool {
+            if self.is_palette_field(control.as_ref()) {
+                self.command_palette_command(command)
+            } else {
+                self.search_command(command)
+            }
         }
     }
 
@@ -841,8 +914,7 @@ define_class!(
         }
         #[unsafe(method(toggleQueue:))]
         fn action_toggle_queue(&self, _sender: Option<&AnyObject>) {
-            let visible = self.ivars().queue_panel.get().is_some_and(|panel| !panel.isHidden());
-            self.set_queue_visible(!visible);
+            self.set_queue_visible(!self.ivars().queue_open.get());
         }
         #[unsafe(method(showAccountMenu:))]
         fn action_account_menu(&self, _sender: Option<&AnyObject>) {
@@ -923,6 +995,46 @@ define_class!(
                 self.open_row(self.row_index(Row::Saved(index)));
             }
         }
+        #[unsafe(method(miniPlayerEntered:))]
+        fn action_mini_player_entered(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_hover(true);
+        }
+        #[unsafe(method(miniPlayerExited:))]
+        fn action_mini_player_exited(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_hover(false);
+        }
+        #[unsafe(method(miniPlayerSeek:))]
+        fn action_mini_player_seek(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_seek();
+        }
+        #[unsafe(method(snapMiniPlayer:))]
+        fn action_snap_mini_player(&self, _sender: Option<&AnyObject>) {
+            self.snap_mini_player();
+        }
+        #[unsafe(method(showCommandPalette:))]
+        fn action_show_command_palette(&self, _sender: Option<&AnyObject>) {
+            self.show_command_palette();
+        }
+        #[unsafe(method(hideCommandPalette:))]
+        fn action_hide_command_palette(&self, _sender: Option<&AnyObject>) {
+            self.hide_command_palette();
+        }
+        #[unsafe(method(commandPaletteClicked:))]
+        fn action_command_palette_clicked(&self, sender: &NSButton) {
+            self.run_command_palette_row(sender.tag() as usize);
+        }
+        #[unsafe(method(rowPlay:))]
+        fn action_row_play(&self, sender: &NSView) {
+            if let Some(index) = self.saved_index_of(sender) {
+                self.open_row(self.row_index(Row::Saved(index)));
+            }
+        }
+        #[unsafe(method(rowRemove:))]
+        fn action_row_remove(&self, sender: &NSView) {
+            if let Some(index) = self.saved_index_of(sender) {
+                self.change_queue(|state| state.remove(index));
+            }
+        }
         #[unsafe(method(removeSaved:))]
         fn action_remove_saved(&self, sender: Option<&AnyObject>) {
             if let Some(index) = self.target_saved_index(sender) {
@@ -993,6 +1105,75 @@ define_class!(
                 table.sizeLastColumnToFit();
             }
         }
+        #[unsafe(method(openInDooTube:userData:error:))]
+        fn service_open(
+            &self,
+            pasteboard: &objc2_app_kit::NSPasteboard,
+            _user_data: Option<&NSString>,
+            _error: *mut *mut NSString,
+        ) {
+            let text = unsafe {
+                pasteboard
+                    .stringForType(NSPasteboardTypeURL)
+                    .or_else(|| pasteboard.stringForType(objc2_app_kit::NSPasteboardTypeString))
+            };
+            if let Some(text) = text {
+                NSApplication::sharedApplication(self.mtm()).activate();
+                self.open_link(&text.to_string());
+            }
+        }
+        #[unsafe(method(toggleResume:))]
+        fn action_toggle_resume(&self, _sender: Option<&AnyObject>) {
+            self.toggle_resume();
+        }
+        #[unsafe(method(toggleFocus:))]
+        fn action_toggle_focus(&self, _sender: Option<&AnyObject>) {
+            self.toggle_focus();
+        }
+        #[unsafe(method(setQuality:))]
+        fn action_set_quality(&self, sender: &NSMenuItem) {
+            self.set_quality(sender.tag());
+        }
+        #[unsafe(method(setSleepTimer:))]
+        fn action_set_sleep_timer(&self, sender: &NSMenuItem) {
+            self.set_sleep_timer(sender.tag());
+        }
+        #[unsafe(method(sleepTimerFired:))]
+        fn action_sleep_timer_fired(&self, _sender: Option<&AnyObject>) {
+            self.sleep_timer_fired();
+        }
+        #[unsafe(method(toggleMiniPlayer:))]
+        fn action_toggle_mini_player(&self, _sender: Option<&AnyObject>) {
+            self.toggle_mini_player();
+        }
+        #[unsafe(method(checkForUpdates:))]
+        fn action_check_for_updates(&self, _sender: Option<&AnyObject>) {
+            self.check_for_updates(true);
+        }
+        #[unsafe(method(switchList:))]
+        fn action_switch_list(&self, sender: Option<&AnyObject>) {
+            self.switch_list(sender);
+        }
+        #[unsafe(method(newList:))]
+        fn action_new_list(&self, _sender: Option<&AnyObject>) {
+            self.new_list();
+        }
+        #[unsafe(method(renameList:))]
+        fn action_rename_list(&self, _sender: Option<&AnyObject>) {
+            self.rename_list();
+        }
+        #[unsafe(method(deleteList:))]
+        fn action_delete_list(&self, _sender: Option<&AnyObject>) {
+            self.delete_list();
+        }
+        #[unsafe(method(importLists:))]
+        fn action_import_lists(&self, _sender: Option<&AnyObject>) {
+            self.import_lists();
+        }
+        #[unsafe(method(exportLists:))]
+        fn action_export_lists(&self, _sender: Option<&AnyObject>) {
+            self.export_lists();
+        }
         #[unsafe(method(hideNotice:))]
         fn action_hide_notice(&self, _sender: Option<&AnyObject>) {
             if let Some(notice) = self.ivars().notice.get() {
@@ -1049,6 +1230,18 @@ impl AppDelegate {
             window_minimized: Cell::new(false),
             window_closed: Cell::new(false),
             queue: RefCell::new(load_state()),
+            queue_title: OnceCell::new(),
+            lists_menu: OnceCell::new(),
+            pending_links: RefCell::new(Vec::new()),
+            sleep_choice: Cell::new(0),
+            sleep_track: RefCell::new(None),
+            mini_player: OnceCell::new(),
+            update_available: RefCell::new(None),
+            accent_source: RefCell::new(None),
+            accents: RefCell::new(HashMap::new()),
+            drop_row: Cell::new(-1),
+            queue_open: Cell::new(false),
+            palette: OnceCell::new(),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -1065,15 +1258,21 @@ fn load_image(url: String, done: fn(&AppDelegate, &str, Vec<u8>)) {
         else {
             return;
         };
-        DispatchQueue::main().exec_async(move || {
-            let mtm = MainThreadMarker::new().expect("main queue runs on the main thread");
-            let delegate = NSApplication::sharedApplication(mtm).delegate();
-            if let Some(this) = delegate.as_deref().and_then(|delegate| {
-                AsRef::<AnyObject>::as_ref(delegate).downcast_ref::<AppDelegate>()
-            }) {
-                done(this, &url, bytes);
-            }
-        });
+        on_main(move |this| done(this, &url, bytes));
+    });
+}
+
+/// Runs `then` on the main thread with the app delegate.
+fn on_main(then: impl FnOnce(&AppDelegate) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        let mtm = MainThreadMarker::new().expect("main queue runs on the main thread");
+        let delegate = NSApplication::sharedApplication(mtm).delegate();
+        if let Some(this) = delegate
+            .as_deref()
+            .and_then(|delegate| AsRef::<AnyObject>::as_ref(delegate).downcast_ref::<AppDelegate>())
+        {
+            then(this);
+        }
     });
 }
 

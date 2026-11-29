@@ -4,11 +4,16 @@ use super::*;
 
 impl AppDelegate {
     /// Pauses and suspends media while the window is away, except a video in Picture in Picture,
-    /// which stays visible in its own floating window.
+    /// which stays visible in its own floating window, and Music while the Mini Player is open.
     pub(crate) fn pause_web(&self) {
+        self.pause_media(self.mini_player_visible());
+    }
+
+    pub(crate) fn pause_media(&self, keep_music: bool) {
         for mode in Mode::ALL {
             if let Some(pane) = self.pane(mode)
                 && !pane.pip_active.get()
+                && !(keep_music && mode == Mode::Music)
             {
                 unsafe {
                     pane.web.pauseAllMediaPlaybackWithCompletionHandler(None);

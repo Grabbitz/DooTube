@@ -1,7 +1,7 @@
 //! The two web panes (YouTube and YouTube Music) and the script injected into them.
 use objc2::rc::Retained;
 use objc2_web_kit::WKWebView;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
     time::Instant,
@@ -256,6 +256,9 @@ pub enum PageMessage {
     /// YouTube Music's player bar changed track or play state.
     #[serde(rename = "nowplaying")]
     NowPlaying(Track),
+    /// Where YouTube Music's track is, about once a second while it plays.
+    #[serde(rename = "musicprogress")]
+    MusicProgress { position: f64, duration: f64 },
 }
 
 /// What YouTube Music's player bar is on, from the page's Media Session metadata.
@@ -457,8 +460,37 @@ pub fn change_speed_script(delta: f64) -> String {
     )
 }
 
+/// Video quality choices for YouTube's player: menu title and the player's quality level
+/// (empty for YouTube's own automatic choice).
+pub const QUALITIES: [(&str, &str); 6] = [
+    ("Auto", ""),
+    ("2160p (4K)", "hd2160"),
+    ("1440p", "hd1440"),
+    ("1080p", "hd1080"),
+    ("720p", "hd720"),
+    ("480p", "large"),
+];
+
+/// Settings the page script applies, from DooTube's View and Controls menus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PagePrefs {
+    /// Start YouTube videos where they were left.
+    pub resume: bool,
+    /// Hide comments, suggested videos, and end-screen cards on watch pages.
+    pub focus: bool,
+    /// A [`QUALITIES`] level, or empty for automatic.
+    pub quality: &'static str,
+}
+
+/// Applies changed settings to an open page; new pages get them from [`page_script`].
+pub fn set_prefs_script(prefs: PagePrefs) -> String {
+    let prefs = serde_json::to_string(&prefs).expect("prefs serialize");
+    format!("window.__dootubeSetPrefs && window.__dootubeSetPrefs({prefs})")
+}
+
 /// Document-start script: hides the site chrome DooTube replaces and reports audible playback.
-pub fn page_script() -> String {
+pub fn page_script(prefs: PagePrefs) -> String {
+    let prefs = serde_json::to_string(&prefs).expect("prefs serialize");
     let youtube_css = serde_json::to_string(include_str!("youtube_chrome.css")).expect("string");
     let music_css = serde_json::to_string(include_str!("music_chrome.css")).expect("string");
     let mut script = format!(
@@ -472,6 +504,10 @@ pub fn page_script() -> String {
     document.documentElement.appendChild(style);
   }}
   const post = (message) => window.webkit.messageHandlers.{MESSAGE_HANDLER}.postMessage(JSON.stringify(message));
+  let prefs = {prefs};
+  const applyPrefs = () => document.documentElement.toggleAttribute("data-dootube-focus", prefs.focus);
+  window.__dootubeSetPrefs = (next) => {{ prefs = next; applyPrefs(); }};
+  applyPrefs();
   const report = (event) => {{
     const media = event.target;
     if (!(media instanceof HTMLMediaElement) || media.paused || media.muted || media.volume === 0) return;
@@ -500,18 +536,71 @@ pub fn page_script() -> String {
   document.addEventListener("enterpictureinpicture", () => post({{ type: "pip", active: true }}), true);
   document.addEventListener("leavepictureinpicture", () => post({{ type: "pip", active: false }}), true);
   if (["www.youtube.com", "youtube.com", "m.youtube.com"].includes(host)) {{
+    // Where every watched video was left, by video ID, most recent last (at most 300). Kept in
+    // the page's own storage, so in-page navigation resumes too; saved Up Next videos also
+    // keep their position in DooTube's queue.
+    const resumeKey = "dootubeResume";
+    const resumeTimes = () => {{
+      try {{ return JSON.parse(localStorage.getItem(resumeKey)) || {{}}; }} catch (_) {{ return {{}}; }}
+    }};
+    const remember = (id, seconds, duration) => {{
+      const times = resumeTimes();
+      delete times[id];
+      // The same rule as `core::resume_point`: not near the start or the end screen.
+      if (seconds >= 10 && duration - seconds >= 20) times[id] = Math.floor(seconds);
+      const ids = Object.keys(times);
+      for (const old of ids.slice(0, Math.max(0, ids.length - 300))) delete times[old];
+      try {{ localStorage.setItem(resumeKey, JSON.stringify(times)); }} catch (_) {{}}
+    }};
+    const watchId = () => location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") : null;
+    const mainVideo = () => {{
+      const player = document.querySelector("#movie_player");
+      const video = player && player.querySelector("video");
+      return video && !player.classList.contains("ad-showing") ? {{ player, video }} : null;
+    }};
     // Where the watch page's video is, so a saved video can resume there. Ads are skipped.
     let lastProgress = 0;
     const progress = (now) => {{
       if (location.pathname !== "/watch") return;
-      const player = document.querySelector("#movie_player");
-      const video = player && player.querySelector("video");
-      if (!video || player.classList.contains("ad-showing")) return;
+      const main = mainVideo();
+      if (!main) return;
+      const {{ player, video }} = main;
       if (!Number.isFinite(video.duration) || video.duration <= 0) return;
       if (!now && Date.now() - lastProgress < 15000) return;
       lastProgress = Date.now();
       post({{ type: "progress", url: location.href, seconds: video.currentTime, duration: video.duration }});
+      const id = watchId();
+      const live = player.getPlayerResponse?.()?.videoDetails?.isLiveContent !== false;
+      if (prefs.resume && id && !live) remember(id, video.currentTime, video.duration);
     }};
+    // Starts a video where it was left, unless its link names a time.
+    let resumed = "";
+    document.addEventListener("playing", (event) => {{
+      const main = mainVideo();
+      const id = watchId();
+      if (!prefs.resume || !main || event.target !== main.video || !id || id === resumed) return;
+      resumed = id;
+      const params = new URL(location.href).searchParams;
+      if (params.has("t") || params.has("start") || main.video.currentTime > 5) return;
+      const at = resumeTimes()[id];
+      if (at && at < main.video.duration - 20) main.video.currentTime = at;
+    }}, true);
+    // Picks the chosen quality (or the best below it) once per video.
+    const levels = ["highres", "hd2880", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];
+    let qualityFor = "";
+    document.addEventListener("playing", () => {{
+      const main = mainVideo();
+      const id = watchId();
+      if (!prefs.quality || !main || !id || id === qualityFor) return;
+      const player = main.player;
+      const offered = player.getAvailableQualityLevels?.() || [];
+      const wanted = levels.indexOf(prefs.quality);
+      const level = offered.find((level) => levels.indexOf(level) >= wanted);
+      if (!level) return;
+      qualityFor = id;
+      player.setPlaybackQualityRange?.(level, level);
+      player.setPlaybackQuality?.(level);
+    }}, true);
     document.addEventListener("timeupdate", () => progress(false), true);
     for (const name of ["pause", "ended"]) document.addEventListener(name, () => progress(true), true);
     document.addEventListener("ended", (event) => {{

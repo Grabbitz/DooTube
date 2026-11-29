@@ -1,6 +1,7 @@
 //! Window construction.
 
 use super::*;
+use objc2_app_kit::NSAnimatablePropertyContainer;
 
 impl AppDelegate {
     pub(crate) fn build_window(&self) {
@@ -178,6 +179,7 @@ impl AppDelegate {
         // A floating panel, inset from the window edge, rather than a full-height drawer.
         let drawer = ui::surface(mtm, 18., &cinema_bar::raised_color());
         let title = NSTextField::labelWithString(ns_string!("Up Next"), mtm);
+        title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         title.setFont(Some(&NSFont::systemFontOfSize_weight(20., unsafe {
             objc2_app_kit::NSFontWeightSemibold
         })));
@@ -197,6 +199,7 @@ impl AppDelegate {
         let sidebar = self.build_sidebar();
         sidebar.setTranslatesAutoresizingMaskIntoConstraints(false);
         drawer.addSubview(&title);
+        self.ivars().queue_title.set(title.clone()).ok();
         drawer.addSubview(&close);
         drawer.addSubview(&sidebar);
         content.addSubview(&drawer);
@@ -257,6 +260,9 @@ impl AppDelegate {
             title
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 20.),
+            title
+                .trailingAnchor()
+                .constraintLessThanOrEqualToAnchor_constant(&close.leadingAnchor(), -4.),
             close
                 .centerYAnchor()
                 .constraintEqualToAnchor(&title.centerYAnchor()),
@@ -312,7 +318,12 @@ impl AppDelegate {
             ));
         }
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let initial = args.join(" ");
+        // A link that launched DooTube from another app wins over the command line.
+        let initial = ivars
+            .pending_links
+            .take()
+            .pop()
+            .unwrap_or_else(|| args.join(" "));
         if initial.trim().is_empty() || !self.navigate(&initial) {
             self.switch_mode(Mode::YouTube);
         }
@@ -323,15 +334,38 @@ impl AppDelegate {
             self.cancel_auto_next();
         }
         let ivars = self.ivars();
-        let was_visible = ivars
-            .queue_panel
-            .get()
-            .is_some_and(|panel| !panel.isHidden());
-        if let Some(panel) = ivars.queue_panel.get() {
-            panel.setHidden(!visible);
-        }
-        if let Some(scrim) = ivars.queue_scrim.get() {
-            scrim.setHidden(!visible);
+        let was_visible = ivars.queue_open.replace(visible);
+        let (Some(panel), Some(scrim)) = (ivars.queue_panel.get(), ivars.queue_scrim.get()) else {
+            return;
+        };
+        if visible && !was_visible {
+            // Springs in from the right edge while the scrim fades up.
+            for view in [panel as &NSView, scrim] {
+                view.setAlphaValue(1.);
+                view.setHidden(false);
+            }
+            motion::spring_in(panel, 56., 0.);
+            motion::fade_in(scrim, 0.2);
+        } else if !visible && was_visible {
+            let (panel, scrim, this) = (panel.clone(), scrim.clone(), self.retain());
+            let (fading_panel, fading_scrim) = (panel.clone(), scrim.clone());
+            motion::animate(
+                0.16,
+                false,
+                move || {
+                    fading_panel.animator().setAlphaValue(0.);
+                    fading_scrim.animator().setAlphaValue(0.);
+                },
+                move || {
+                    // Reopened while fading: leave it shown.
+                    if !this.ivars().queue_open.get() {
+                        panel.setHidden(true);
+                        scrim.setHidden(true);
+                    }
+                    panel.setAlphaValue(1.);
+                    scrim.setAlphaValue(1.);
+                },
+            );
         }
         if visible {
             if let (Some(window), Some(table)) = (ivars.window.get(), ivars.sidebar.get()) {
@@ -354,21 +388,7 @@ impl AppDelegate {
             // Page fullscreen uses DooTube's native-window shim instead of WebKit's handoff.
             config.preferences().setElementFullscreenEnabled(false);
             let controller = config.userContentController();
-            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                WKUserScript::alloc(mtm),
-                &ns(&web::page_script()),
-                WKUserScriptInjectionTime::AtDocumentStart,
-                true,
-            );
-            controller.addUserScript(&script);
-            // All frames: parts of Google's sign-in render in iframes.
-            let passkeys = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                WKUserScript::alloc(mtm),
-                &ns(&web::sign_in_passkey_script()),
-                WKUserScriptInjectionTime::AtDocumentStart,
-                false,
-            );
-            controller.addUserScript(&passkeys);
+            playback::install_page_scripts(&controller, mtm);
             controller.addScriptMessageHandler_name(
                 ProtocolObject::from_ref(self),
                 &ns(web::MESSAGE_HANDLER),
@@ -532,6 +552,18 @@ impl AppDelegate {
         let mine = |title: &str, action, key: &str| {
             ui::menu_item(mtm, title, Some(action), key, Some(target))
         };
+        // A submenu whose items share `action` and are told apart by their tags.
+        let tagged_submenu = |title: &str, action, choices: Vec<(&str, NSInteger)>| {
+            let items = choices
+                .into_iter()
+                .map(|(title, tag)| {
+                    let item = mine(title, action, "");
+                    item.setTag(tag);
+                    Some(item)
+                })
+                .collect();
+            ui::submenu(mtm, title, items).0
+        };
         let with_mods = |item: Retained<NSMenuItem>, mods: NSEventModifierFlags| {
             item.setKeyEquivalentModifierMask(mods);
             item
@@ -547,6 +579,7 @@ impl AppDelegate {
                     sel!(orderFrontStandardAboutPanel:),
                     "",
                 )),
+                Some(mine("Check for Updates…", sel!(checkForUpdates:), "")),
                 None,
                 Some(mine("Sign In to YouTube…", sel!(signIn:), "")),
                 Some(mine("Sign Out of YouTube", sel!(signOut:), "")),
@@ -567,7 +600,11 @@ impl AppDelegate {
             "File",
             vec![
                 Some(mine("Search…", sel!(focusSearch:), "l")),
+                Some(mine("Command Palette…", sel!(showCommandPalette:), "k")),
                 Some(mine("Open in Browser", sel!(openBrowser:), "")),
+                None,
+                Some(mine("Import Lists…", sel!(importLists:), "")),
+                Some(mine("Export Lists…", sel!(exportLists:), "")),
                 None,
                 Some(item("Close Window", sel!(performClose:), "w")),
             ],
@@ -604,6 +641,10 @@ impl AppDelegate {
                     sel!(toggleMusicMenuBar:),
                     "",
                 )),
+                Some(with_mods(
+                    mine("Mini Player", sel!(toggleMiniPlayer:), "m"),
+                    control_command,
+                )),
                 None,
                 Some(mine("Back", sel!(goBack:), "[")),
                 Some(mine("Forward", sel!(goForward:), "]")),
@@ -614,6 +655,7 @@ impl AppDelegate {
                     mine("Picture in Picture", sel!(togglePictureInPicture:), "p"),
                     control_command,
                 )),
+                Some(mine("Focus Mode", sel!(toggleFocus:), "F")),
                 None,
                 Some(with_mods(
                     item("Enter Full Screen", sel!(toggleFullScreen:), "f"),
@@ -636,6 +678,11 @@ impl AppDelegate {
                     sel!(toggleAutoNext:),
                     "",
                 )),
+                Some(mine(
+                    "Resume Videos Where You Left Off",
+                    sel!(toggleResume:),
+                    "",
+                )),
                 None,
                 Some(with_mods(
                     mine("Speed Up", sel!(speedUp:), "."),
@@ -648,6 +695,21 @@ impl AppDelegate {
                 Some(with_mods(
                     mine("Normal Speed", sel!(normalSpeed:), "0"),
                     NSEventModifierFlags::Option | NSEventModifierFlags::Command,
+                )),
+                Some(tagged_submenu(
+                    "Video Quality",
+                    sel!(setQuality:),
+                    web::QUALITIES
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (title, _))| (*title, index as NSInteger))
+                        .collect(),
+                )),
+                None,
+                Some(tagged_submenu(
+                    "Sleep Timer",
+                    sel!(setSleepTimer:),
+                    playback::SLEEP_CHOICES.to_vec(),
                 )),
             ],
         );
@@ -669,6 +731,12 @@ impl AppDelegate {
                 )),
                 None,
                 Some(mine("Remove from Up Next", sel!(removeSaved:), "\u{8}")),
+                None,
+                Some({
+                    let (holder, menu) = ui::submenu(mtm, "Lists", vec![]);
+                    self.ivars().lists_menu.set(menu).ok();
+                    holder
+                }),
             ],
         );
         let window_menu = ui::add_menu(
@@ -683,6 +751,7 @@ impl AppDelegate {
             ],
         );
         app.setMainMenu(Some(&main));
+        self.update_lists();
         app.setWindowsMenu(Some(&window_menu));
     }
 }

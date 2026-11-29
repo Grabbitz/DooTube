@@ -30,5 +30,37 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.dootube.app.link</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>dootube</string>
+            </array>
+        </dict>
+    </array>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Open in DooTube</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>openInDooTube</string>
+            <key>NSPortName</key>
+            <string>DooTube</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.url</string>
+                <string>public.utf8-plain-text</string>
+            </array>
+            <key>NSRequiredContext</key>
+            <dict/>
+        </dict>
+    </array>
 </dict>
 </plist>

@@ -33,6 +33,7 @@ impl AppDelegate {
         self.sync_sidebar_selection();
         self.update_toolbar();
         self.update_window_title();
+        self.update_accent();
     }
 
     pub(crate) fn on_page_title_changed(&self, web: &WKWebView) {

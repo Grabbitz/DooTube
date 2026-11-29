@@ -240,7 +240,8 @@ impl AppDelegate {
             return;
         };
         let mut candidate = state.clone();
-        if candidate.set_position(&url, position) && save_state(&candidate).is_ok() {
+        let length = (duration.is_finite() && duration > 0.).then_some(duration as u32);
+        if candidate.set_position(&url, position, length) && save_state(&candidate).is_ok() {
             *state = candidate;
         }
     }
@@ -256,7 +257,9 @@ impl AppDelegate {
             return;
         };
         let title = self.current_title_for(&url);
-        self.change_queue(|state| state.add(&url, title));
+        if self.change_queue(|state| state.add(&url, title)) {
+            self.fly_to_queue();
+        }
     }
 
     /// Remembers the video link a page's context menu is opening over, or forgets the last one.
@@ -317,6 +320,9 @@ impl AppDelegate {
             }
         });
         if changed {
+            if let Some(bar) = self.ivars().bar.get() {
+                bar.land();
+            }
             self.show_notice(if next {
                 "Playing next in Up Next"
             } else {

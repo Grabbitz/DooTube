@@ -27,7 +27,16 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Opens straight into YouTube** with its own feed and sidebar, like youtube.com.
 - **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, Save, PiP, Up Next, and your account. The official players remain unchanged.
 - **Google sign-in** in the app. Your existing WebKit session is retained.
-- **Up Next**: save videos with ⌘S, then reorder or remove them in the on-demand drawer.
+- **Up Next**: save videos with ⌘S, then reorder or remove them in the on-demand drawer. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
+- **Resume where you left off**: every YouTube video starts where you stopped watching it (Controls → Resume Videos Where You Left Off).
+- **Focus Mode** (⇧⌘F): watch pages without comments, suggested videos, or end-screen cards.
+- **Video quality**: Controls → Video Quality plays every video at the quality you pick, or the best below it.
+- **Sleep timer**: Controls → Sleep Timer pauses playback after 15–60 minutes or when the current video or track ends.
+- **Mini Player** (⌃⌘M): a small floating window with Music's track and controls. While it is open, Music keeps playing when the main window is closed or hidden.
+- **Open links from other apps**: select a YouTube link and choose Services → Open in DooTube, run `open -a DooTube <link>`, or use `dootube://open?url=<link>` and `dootube://search?q=<text>` links.
+- **Command palette** (⌘K): find and run any command, saved video, or list.
+- **Ambient look**: the toolbar's glow takes its color from what you're watching or listening to.
+- **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
 - **Video full screen**: press F and the video zooms out to fill the screen. Press F or Esc to zoom back.
 - **Picture in Picture** (⌃⌘P). Keeps playing while the app is hidden.
@@ -38,12 +47,15 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 | Shortcut | Action |
 | --- | --- |
 | ⌘L | Search |
+| ⌘K | Command palette |
 | ⌘[ / ⌘] | Back / Forward |
 | ⇧⌘H | Home |
 | ⌘R | Reload |
 | ⌘P | Music: Play / Pause |
 | ⌘← / ⌘→ | Music: Previous / Next |
 | ⌃⌘S | Toggle Up Next |
+| ⌃⌘M | Mini Player |
+| ⇧⌘F | Focus Mode |
 | ⌃⌘F | Window full screen |
 | ⌥⌘. / ⌥⌘, | Speed up / Slow down |
 | ⌥⌘0 | Normal speed |

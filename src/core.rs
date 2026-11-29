@@ -1,6 +1,7 @@
 use crate::google_domains::{GOOGLE_DOMAINS, GOOGLE_EXACT_HOSTS};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -179,7 +180,7 @@ fn strip_notification_count(title: &str) -> &str {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QueueItem {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +188,9 @@ pub struct QueueItem {
     /// Where the video was left, in whole seconds; `None` to start from the beginning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
+    /// The video's length in whole seconds, once it has played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
 }
 
 /// Where to resume a video left at `seconds` of `duration`: `None` near the start, or near the
@@ -197,6 +201,11 @@ pub fn resume_point(seconds: f64, duration: f64) -> Option<u32> {
 }
 
 impl QueueItem {
+    /// How far through the video it was left (0…1), when that is known.
+    pub fn progress(&self) -> Option<f64> {
+        let (position, duration) = (self.position?, self.duration?);
+        (duration > 0).then(|| (f64::from(position) / f64::from(duration)).min(1.))
+    }
     pub fn video_id(&self) -> Option<String> {
         Url::parse(&self.url).ok().as_ref().and_then(video_id)
     }
@@ -254,19 +263,34 @@ pub fn video_thumbnail(url: &Url) -> Option<String> {
         .map(|id| format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"))
 }
 
+/// Index of the item for the same video as `url` (or the same URL when it has no video ID).
+fn index_in(items: &[QueueItem], url: &Url) -> Option<usize> {
+    let id = video_id(url);
+    items.iter().position(|item| match &id {
+        Some(id) => item.video_id().as_ref() == Some(id),
+        None => item.url == url.as_str(),
+    })
+}
+
+/// Name shown for the list saved without one, as in every state file before lists existed.
+pub const DEFAULT_LIST: &str = "Up Next";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AppState {
+    /// The open list; every queue command acts on it.
     pub up_next: Vec<QueueItem>,
+    /// Name of `up_next`; empty means [`DEFAULT_LIST`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub list_name: String,
+    /// The other saved lists, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub other_lists: BTreeMap<String, Vec<QueueItem>>,
 }
 
 impl AppState {
     /// Index of the saved item for the same video (or the same URL when no video ID exists).
     pub fn position(&self, url: &Url) -> Option<usize> {
-        let id = video_id(url);
-        self.up_next.iter().position(|item| match &id {
-            Some(id) => item.video_id().as_ref() == Some(id),
-            None => item.url == url.as_str(),
-        })
+        index_in(&self.up_next, url)
     }
     /// The entry immediately after the saved video, in the current queue order.
     pub fn next_after(&self, url: &Url) -> Option<&QueueItem> {
@@ -279,7 +303,7 @@ impl AppState {
         self.up_next.push(QueueItem {
             url: url.as_str().to_owned(),
             title,
-            position: None,
+            ..QueueItem::default()
         });
         true
     }
@@ -290,16 +314,130 @@ impl AppState {
         self.up_next.remove(index);
         true
     }
-    /// Records where the saved item for `url`'s video was left; `false` when it isn't saved or
-    /// nothing changed.
-    pub fn set_position(&mut self, url: &Url, position: Option<u32>) -> bool {
+    /// Records where the saved item for `url`'s video was left, and its length; `false` when it
+    /// isn't saved or nothing changed.
+    pub fn set_position(
+        &mut self,
+        url: &Url,
+        position: Option<u32>,
+        duration: Option<u32>,
+    ) -> bool {
         match self.position(url).map(|index| &mut self.up_next[index]) {
-            Some(item) if item.position != position => {
+            Some(item) if (item.position, item.duration) != (position, duration) => {
                 item.position = position;
+                item.duration = duration;
                 true
             }
             _ => false,
         }
+    }
+    pub fn list_title(&self) -> &str {
+        if self.list_name.is_empty() {
+            DEFAULT_LIST
+        } else {
+            &self.list_name
+        }
+    }
+    /// Every list's name, sorted.
+    pub fn list_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.other_lists.keys().cloned().collect();
+        names.push(self.list_title().to_owned());
+        names.sort();
+        names
+    }
+    /// A usable new name: trimmed, at most 60 characters, and not already a list's name.
+    pub fn free_name(&self, name: &str) -> Option<String> {
+        let name: String = name.trim().chars().take(60).collect();
+        (!name.is_empty() && !self.list_names().contains(&name)).then_some(name)
+    }
+    /// Opens the list `name`, keeping the open one with the others.
+    pub fn switch_list(&mut self, name: &str) -> bool {
+        let Some(items) = self.other_lists.remove(name) else {
+            return false;
+        };
+        let title = self.list_title().to_owned();
+        let previous = std::mem::replace(&mut self.up_next, items);
+        self.other_lists.insert(title, previous);
+        self.list_name = name.to_owned();
+        true
+    }
+    /// Opens a new, empty list.
+    pub fn new_list(&mut self, name: &str) -> bool {
+        let Some(name) = self.free_name(name) else {
+            return false;
+        };
+        let title = self.list_title().to_owned();
+        let previous = std::mem::take(&mut self.up_next);
+        self.other_lists.insert(title, previous);
+        self.list_name = name;
+        true
+    }
+    pub fn rename_list(&mut self, name: &str) -> bool {
+        let Some(name) = self.free_name(name) else {
+            return false;
+        };
+        self.list_name = name;
+        true
+    }
+    /// Deletes the open list and opens the first other one; the last list can't be deleted.
+    pub fn delete_list(&mut self) -> bool {
+        let Some((name, items)) = self.other_lists.pop_first() else {
+            return false;
+        };
+        self.up_next = items;
+        self.list_name = name;
+        true
+    }
+    /// Adds every YouTube link in `other`'s lists to the list of the same name (creating it),
+    /// skipping videos that list already has. Returns how many were added.
+    pub fn merge(&mut self, other: AppState) -> usize {
+        let title = other.list_title().to_owned();
+        let mut added = 0;
+        let mut created = Vec::new();
+        for (name, items) in other
+            .other_lists
+            .into_iter()
+            .chain([(title, other.up_next)])
+        {
+            let name: String = name.trim().chars().take(60).collect();
+            let name = if name.is_empty() {
+                DEFAULT_LIST.to_owned()
+            } else {
+                name
+            };
+            let list = if name == self.list_title() {
+                &mut self.up_next
+            } else {
+                if !self.other_lists.contains_key(&name) {
+                    created.push(name.clone());
+                }
+                self.other_lists.entry(name).or_default()
+            };
+            for item in items {
+                // The file is untrusted: keep only YouTube links, as typed links are.
+                let url = match parse_input(&item.url) {
+                    Ok(Navigation::Video(url) | Navigation::Page(url)) => url,
+                    _ => continue,
+                };
+                if index_in(list, &url).is_some() {
+                    continue;
+                }
+                list.push(QueueItem {
+                    url: url.into(),
+                    title: item.title.map(|title| title.chars().take(200).collect()),
+                    position: item.position,
+                    duration: item.duration,
+                });
+                added += 1;
+            }
+        }
+        // Lists the import named but gave no new links to aren't created.
+        for name in created {
+            if self.other_lists.get(&name).is_some_and(Vec::is_empty) {
+                self.other_lists.remove(&name);
+            }
+        }
+        added
     }
     /// Where item `from` lands when dropped in the gap before item `gap` (`len` is after the
     /// last). `None` when either is out of range or the item would stay where it is.
@@ -370,6 +508,116 @@ fn save_state_at(state: &AppState, path: &Path) -> std::io::Result<()> {
     fs::rename(temp, path)
 }
 
+/// HSV (each 0…1) of an sRGB color.
+fn hsv(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let max = r.max(g).max(b);
+    let delta = max - r.min(g).min(b);
+    let hue = if delta <= 0. {
+        0.
+    } else if max == r {
+        ((g - b) / delta).rem_euclid(6.) / 6.
+    } else if max == g {
+        ((b - r) / delta + 2.) / 6.
+    } else {
+        ((r - g) / delta + 4.) / 6.
+    };
+    let saturation = if max > 0. { delta / max } else { 0. };
+    (hue, saturation, max)
+}
+
+fn rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
+    let sector = (h.rem_euclid(1.) * 6.).floor();
+    let f = h.rem_euclid(1.) * 6. - sector;
+    let (p, q, t) = (v * (1. - s), v * (1. - s * f), v * (1. - s * (1. - f)));
+    match sector as u8 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    }
+}
+
+/// A glow color for the chrome from an image's sampled sRGB pixels: the hue that most of the
+/// image's vivid, bright pixels share, lifted so it reads on a dark background. `None` for a
+/// mostly gray image.
+pub fn accent_from_samples(samples: &[(f64, f64, f64)]) -> Option<(f64, f64, f64)> {
+    const BINS: usize = 18;
+    // Per hue bin: total weight, and weighted sums of hue, saturation, and value.
+    let mut bins = [(0., 0., 0., 0.); BINS];
+    for &(r, g, b) in samples {
+        let (h, s, v) = hsv(r, g, b);
+        let weight = s * v * v;
+        let bin = &mut bins[((h * BINS as f64) as usize).min(BINS - 1)];
+        bin.0 += weight;
+        bin.1 += weight * h;
+        bin.2 += weight * s;
+        bin.3 += weight * v;
+    }
+    let (weight, h, s, v) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    // Too little color to call it the image's own: a black-and-white or gray picture.
+    if weight <= 0.02 * samples.len() as f64 {
+        return None;
+    }
+    let (h, s, v) = (h / weight, s / weight, v / weight);
+    Some(rgb(h, s.clamp(0.45, 0.8), v.max(0.88)))
+}
+
+/// How well `query` matches `text`, case-insensitively: its characters must appear in order.
+/// Higher is better; runs of adjacent characters and word starts score more. `None` when it
+/// doesn't match. An empty query matches everything equally.
+pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let mut score = 0;
+    let mut at = 0;
+    let mut previous: Option<usize> = None;
+    for wanted in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
+        let found = at + text[at..].iter().position(|c| *c == wanted)?;
+        score += 1;
+        if previous.is_some_and(|previous| previous + 1 == found) {
+            score += 6;
+        } else if found == 0 || !text[found - 1].is_alphanumeric() {
+            score += 4;
+        }
+        previous = Some(found);
+        at = found + 1;
+    }
+    Some(score * 4 - text.len() as i32 / 8)
+}
+
+/// What a `dootube:` link asks to open, as search-field input: `dootube://open?url=<link>`,
+/// `dootube://search?q=<text>`, or `dootube://<link>`. `None` for any other link.
+pub fn dootube_link_input(link: &str) -> Option<String> {
+    let rest = link.strip_prefix("dootube:")?.trim_start_matches('/');
+    if let Ok(url) = Url::parse(&format!("dootube://{rest}"))
+        && matches!(url.host_str(), Some("open" | "search"))
+    {
+        let key = if url.host_str() == Some("open") {
+            "url"
+        } else {
+            "q"
+        };
+        return url
+            .query_pairs()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.into_owned());
+    }
+    Some(rest.to_owned())
+}
+
+/// Whether release tag `latest` (such as `v0.6.0`) is newer than version `current`.
+pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    let parse = |text: &str| -> Option<Vec<u64>> {
+        text.trim()
+            .trim_start_matches('v')
+            .split('.')
+            .map(|part| part.parse().ok())
+            .collect()
+    };
+    matches!((parse(latest), parse(current)), (Some(latest), Some(current)) if latest > current)
+}
+
 /// YouTube's search suggestions for `query` (the public suggest service, as YouTube's own box uses).
 pub fn suggestions_url(query: &str) -> Url {
     Url::parse_with_params(
@@ -424,6 +672,107 @@ mod tests {
         assert_eq!(ids(&state), "bacd");
         assert!(!state.play_next(&url("a"), None, Some(&url("b"))));
         assert!(!state.play_next(&url("a"), None, Some(&url("a"))));
+    }
+    #[test]
+    fn lists_switch_rename_delete_and_merge() {
+        let url = |id: &str| Url::parse(&format!("https://www.youtube.com/watch?v={id}")).unwrap();
+        let mut state = AppState::default();
+        state.add(&url("a"), None);
+        assert_eq!(state.list_title(), DEFAULT_LIST);
+        assert!(!state.new_list(" Up Next "));
+        assert!(state.new_list(" Learn "));
+        assert_eq!(state.list_title(), "Learn");
+        assert!(state.up_next.is_empty());
+        state.add(&url("b"), None);
+        assert_eq!(state.list_names(), ["Learn", "Up Next"]);
+        assert!(state.switch_list("Up Next"));
+        assert_eq!(state.up_next[0].video_id().as_deref(), Some("a"));
+        assert!(!state.switch_list("Missing"));
+        assert!(state.rename_list("Later"));
+        assert_eq!(state.list_names(), ["Later", "Learn"]);
+        assert!(state.delete_list());
+        assert_eq!(state.list_title(), "Learn");
+        assert!(!state.delete_list());
+
+        let mut imported = AppState::default();
+        imported.add(&url("b"), None);
+        imported.add(&url("c"), Some("C".into()));
+        imported.up_next.push(QueueItem {
+            url: "https://example.com/watch?v=x".into(),
+            title: None,
+            position: None,
+            duration: None,
+        });
+        imported.list_name = "Learn".into();
+        imported.other_lists.insert(
+            "Music".into(),
+            vec![QueueItem {
+                url: "https://music.youtube.com/watch?v=m".into(),
+                title: None,
+                position: None,
+                duration: None,
+            }],
+        );
+        imported.other_lists.insert("Empty".into(), vec![]);
+        assert_eq!(state.merge(imported), 2);
+        assert_eq!(state.up_next.len(), 2);
+        assert_eq!(state.list_names(), ["Learn", "Music"]);
+    }
+    #[test]
+    fn accent_takes_the_dominant_vivid_hue() {
+        // Mostly dark gray with a red patch and a smaller blue one: red wins, brightened.
+        let mut samples = vec![(0.1, 0.1, 0.1); 40];
+        samples.extend([(0.6, 0.05, 0.05); 12]);
+        samples.extend([(0.1, 0.2, 0.9); 3]);
+        let (r, g, b) = accent_from_samples(&samples).unwrap();
+        assert!(r >= 0.88 && g < 0.6 && b < 0.6, "{r} {g} {b}");
+        assert_eq!(accent_from_samples(&[(0.5, 0.5, 0.5); 30]), None);
+        assert_eq!(accent_from_samples(&[]), None);
+        let (h, s, v) = hsv(0.2, 0.6, 0.9);
+        let (r, g, b) = rgb(h, s, v);
+        assert!((r - 0.2).abs() < 1e-9 && (g - 0.6).abs() < 1e-9 && (b - 0.9).abs() < 1e-9);
+    }
+    #[test]
+    fn fuzzy_matches_in_order_and_prefers_word_starts() {
+        assert!(fuzzy_score("slp", "Sleep Timer").is_some());
+        assert!(fuzzy_score("xyz", "Sleep Timer").is_none());
+        assert!(fuzzy_score("ts", "Sleep Timer").is_none());
+        assert!(
+            fuzzy_score("sleep", "Sleep Timer").unwrap()
+                > fuzzy_score("sleep", "Show Lyrics, Edit Every Page").unwrap()
+        );
+        assert!(
+            fuzzy_score("pip", "Picture in Picture").unwrap()
+                > fuzzy_score("pip", "Play Up Next Automatically").unwrap_or(i32::MIN)
+        );
+        assert!(fuzzy_score("", "Anything").is_some());
+    }
+    #[test]
+    fn dootube_links_name_a_link_or_search() {
+        assert_eq!(
+            dootube_link_input("dootube://open?url=https%3A%2F%2Fyoutu.be%2Fabc").as_deref(),
+            Some("https://youtu.be/abc")
+        );
+        assert_eq!(
+            dootube_link_input("dootube://search?q=lo-fi+beats").as_deref(),
+            Some("lo-fi beats")
+        );
+        assert_eq!(
+            dootube_link_input("dootube://youtu.be/abc").as_deref(),
+            Some("youtu.be/abc")
+        );
+        assert_eq!(dootube_link_input("dootube://open").as_deref(), None);
+        assert_eq!(dootube_link_input("https://youtu.be/abc"), None);
+        // Whatever it names still goes through the YouTube-only input checks.
+        assert!(parse_input(&dootube_link_input("dootube://file:///etc/passwd").unwrap()).is_err());
+    }
+    #[test]
+    fn release_tags_compare_by_number() {
+        assert!(is_newer_version("v0.6.0", "0.5.0"));
+        assert!(is_newer_version("v0.10.0", "0.9.3"));
+        assert!(!is_newer_version("v0.5.0", "0.5.0"));
+        assert!(!is_newer_version("v0.4.9", "0.5.0"));
+        assert!(!is_newer_version("nightly", "0.5.0"));
     }
     #[test]
     fn parses_suggest_replies() {
@@ -634,18 +983,20 @@ mod tests {
         assert!(state.add(&watch, None));
         assert_eq!(state.up_next[0].resume_url(), watch.as_str());
         let other_form = Url::parse("https://youtu.be/abc").unwrap();
-        assert!(state.set_position(&other_form, Some(754)));
-        assert!(!state.set_position(&other_form, Some(754)));
+        assert!(state.set_position(&other_form, Some(754), Some(900)));
+        assert!(!state.set_position(&other_form, Some(754), Some(900)));
         assert_eq!(
             state.up_next[0].resume_url(),
             "https://www.youtube.com/watch?v=abc&list=PL1&t=754s"
         );
-        assert!(!state.set_position(&Url::parse("https://youtu.be/zzz").unwrap(), Some(9)));
+        assert!(!state.set_position(&Url::parse("https://youtu.be/zzz").unwrap(), Some(9), None));
+        assert!((state.up_next[0].progress().unwrap() - 754. / 900.).abs() < 1e-9);
 
         let item = |url: &str| QueueItem {
             url: url.to_owned(),
             title: None,
             position: Some(60),
+            duration: None,
         };
         assert_eq!(
             item("https://youtu.be/abc?start=3").resume_url(),
@@ -673,6 +1024,7 @@ mod tests {
                 url: url.to_owned(),
                 title: None,
                 position: None,
+                duration: None,
             }
             .thumbnail_url()
         };

@@ -41,3 +41,14 @@ ytd-rich-item-renderer:has(a[href^="/shorts/"]),
 ytd-video-renderer:has(a[href^="/shorts/"]) {
   display: none !important;
 }
+
+/* View → Focus Mode: watch pages without comments, suggested videos, or end-screen cards. */
+:root[data-dootube-focus] ytd-watch-flexy #comments,
+:root[data-dootube-focus] ytd-watch-flexy #secondary,
+:root[data-dootube-focus] ytd-watch-flexy #related,
+:root[data-dootube-focus] .ytp-ce-element,
+:root[data-dootube-focus] .ytp-endscreen-content,
+:root[data-dootube-focus] .ytp-fullscreen-grid,
+:root[data-dootube-focus] .videowall-endscreen {
+  display: none !important;
+}

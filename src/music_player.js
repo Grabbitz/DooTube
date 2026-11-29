@@ -15,6 +15,19 @@
     return true;
   };
   window.__dootubeControl = press;
+  // Seeks the playing track to `fraction` (0…1) of its length, for the Mini Player.
+  window.__dootubeSeek = (fraction) => {
+    const media = document.querySelector("ytmusic-player video, video");
+    if (media && Number.isFinite(media.duration)) media.currentTime = fraction * media.duration;
+  };
+  let lastProgress = 0;
+  document.addEventListener("timeupdate", (event) => {
+    const media = event.target;
+    if (!(media instanceof HTMLMediaElement) || !Number.isFinite(media.duration)) return;
+    if (Date.now() - lastProgress < 1000) return;
+    lastProgress = Date.now();
+    post({ type: "musicprogress", position: media.currentTime, duration: media.duration });
+  }, true);
 
   let last = "";
   const report = () => {

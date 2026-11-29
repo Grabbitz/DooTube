@@ -104,6 +104,21 @@ impl AppDelegate {
         WKNavigationActionPolicy::Cancel
     }
 
+    /// Opens a link handed over by another app: through Services, `open -a DooTube <link>`, or a
+    /// `dootube:` link. Only YouTube links and searches are opened, as from the search field.
+    pub(crate) fn open_link(&self, text: &str) {
+        let input = crate::core::dootube_link_input(text).unwrap_or_else(|| text.trim().to_owned());
+        if self.ivars().panes.get().is_none() {
+            self.ivars().pending_links.borrow_mut().push(input);
+            return;
+        }
+        if let Some(window) = self.ivars().window.get() {
+            window.deminiaturize(None);
+        }
+        self.on_window_reopen();
+        self.navigate(&input);
+    }
+
     /// Opens search text (in the current section) or a YouTube link (in its section);
     /// returns whether a load started.
     pub(crate) fn navigate(&self, text: &str) -> bool {

@@ -10,6 +10,7 @@ use objc2_app_kit::{
     NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSRect, NSSize};
+use std::cell::{Cell, RefCell};
 
 use crate::{
     ui::{self, activate, circular_image, ns, symbol},
@@ -41,9 +42,21 @@ pub fn glass_color() -> Retained<NSColor> {
     NSColor::colorWithWhite_alpha(1., 0.07)
 }
 
-/// Teal from the app icon, brightened for dark backgrounds, at `alpha`: capsule edges, their glow, and the selected section's fill.
-fn accent_alpha(alpha: f64) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.271, 0.878, 0.796, alpha)
+/// Teal from the app icon, brightened for dark backgrounds.
+pub const TEAL: (f64, f64, f64) = (0.271, 0.878, 0.796);
+
+thread_local! {
+    /// The chrome's accent: [`TEAL`], or a color taken from what is playing.
+    static ACCENT: Cell<(f64, f64, f64)> = const { Cell::new(TEAL) };
+}
+
+pub fn accent() -> (f64, f64, f64) {
+    ACCENT.with(Cell::get)
+}
+
+/// The accent at `alpha`: capsule edges, their glow, and the selected section's fill.
+pub fn accent_alpha(alpha: f64) -> Retained<NSColor> {
+    crate::motion::color(accent(), alpha)
 }
 
 /// Lit glass: a thin accent edge that bleeds a soft glow of the same color.
@@ -84,6 +97,16 @@ pub struct CinemaBar {
     count: Retained<NSTextField>,
     youtube_pill: Retained<NSBox>,
     music_pill: Retained<NSBox>,
+    /// The lit pill that slides behind the selected section.
+    indicator: Retained<NSBox>,
+    indicator_constraints: RefCell<Vec<Retained<objc2_app_kit::NSLayoutConstraint>>>,
+    switch: Retained<NSBox>,
+    /// Capsules whose edge and glow take the accent.
+    islands: Vec<Retained<NSBox>>,
+    glyph: Retained<objc2_app_kit::NSImageView>,
+    /// Bars beside Music that dance while it plays.
+    equalizer: Retained<NSStackView>,
+    bars: Vec<Retained<NSBox>>,
 }
 
 /// Height of the bar, which shares its row with the window's traffic lights.
@@ -124,7 +147,39 @@ impl CinemaBar {
         let music = mode_button(mtm, "Music");
         let youtube_pill = mode_pill(mtm, &youtube);
         let music_pill = mode_pill(mtm, &music);
-        let switch = island(mtm, &[&youtube_pill, &music_pill]);
+        let bars: Vec<Retained<NSBox>> = (0..3)
+            .map(|_| {
+                let bar = ui::surface(mtm, 1.25, &accent_alpha(0.95));
+                bar.setBorderWidth(0.);
+                activate(&[
+                    bar.widthAnchor().constraintEqualToConstant(2.5),
+                    bar.heightAnchor().constraintEqualToConstant(12.),
+                ]);
+                bar
+            })
+            .collect();
+        let equalizer = horizontal(mtm, 2.);
+        equalizer.setAlignment(objc2_app_kit::NSLayoutAttribute::Bottom);
+        for bar in &bars {
+            equalizer.addArrangedSubview(bar);
+        }
+        equalizer.setEdgeInsets(objc2_foundation::NSEdgeInsets {
+            top: 0.,
+            left: 0.,
+            bottom: 0.,
+            right: 10.,
+        });
+        equalizer.setToolTip(Some(&ns("YouTube Music is playing")));
+        equalizer.setHidden(true);
+        let switch = island(mtm, &[&youtube_pill, &music_pill, &equalizer]);
+        let indicator = ui::surface(mtm, PILL_HEIGHT / 2., &accent_alpha(0.22));
+        indicator.setBorderColor(&accent_alpha(0.6));
+        indicator.setTranslatesAutoresizingMaskIntoConstraints(false);
+        switch.addSubview_positioned_relativeTo(
+            &indicator,
+            objc2_app_kit::NSWindowOrderingMode::Below,
+            None,
+        );
 
         // The field draws nothing itself; the capsule around it is the visible control.
         let search = FocusSearchField::new(mtm).into_super();
@@ -164,7 +219,7 @@ impl CinemaBar {
         count.setTextColor(Some(&warm_color()));
         count.setAlignment(NSTextAlignment::Center);
         count.setAccessibilityLabel(Some(&ns("Queued items")));
-        let actions = island(
+        let actions_island = island(
             mtm,
             &[
                 &hover_pill(mtm, &save),
@@ -184,7 +239,7 @@ impl CinemaBar {
         center.addArrangedSubview(&switch);
         center.addArrangedSubview(&search_frame);
         let right = horizontal(mtm, 10.);
-        right.addArrangedSubview(&actions);
+        right.addArrangedSubview(&actions_island);
         right.addArrangedSubview(&account);
         for view in [&left as &NSView, &right, &center] {
             root.addSubview(view);
@@ -264,7 +319,20 @@ impl CinemaBar {
                 .widthAnchor()
                 .constraintGreaterThanOrEqualToConstant(22.),
         ]);
+        let islands = vec![
+            nav.clone(),
+            switch.clone(),
+            actions_island.clone(),
+            search_frame.clone(),
+        ];
         let bar = Self {
+            indicator,
+            indicator_constraints: RefCell::new(Vec::new()),
+            switch,
+            islands,
+            glyph,
+            equalizer,
+            bars,
             root,
             back,
             forward,
@@ -281,24 +349,45 @@ impl CinemaBar {
             youtube_pill,
             music_pill,
         };
-        bar.set_mode(Mode::YouTube);
+        bar.set_mode(Mode::YouTube, false);
         bar.set_saved(None);
         bar.set_queue_count(0);
         bar.set_navigation(false, false);
         bar
     }
 
-    pub fn set_mode(&self, mode: Mode) {
+    /// Selects a section; `animated` slides the lit pill over with a little overshoot.
+    pub fn set_mode(&self, mode: Mode, animated: bool) {
         let (active, inactive) = (ink_color(), NSColor::secondaryLabelColor());
         let youtube_on = matches!(mode, Mode::YouTube);
         let music_on = !youtube_on;
-        let (selected, clear) = (accent_alpha(0.22), NSColor::clearColor());
-        for (pill, on) in [
-            (&self.youtube_pill, youtube_on),
-            (&self.music_pill, music_on),
-        ] {
-            pill.setFillColor(if on { &selected } else { &clear });
-            pill.setBorderWidth(if on { 1. } else { 0. });
+        let pill = if youtube_on {
+            &self.youtube_pill
+        } else {
+            &self.music_pill
+        };
+        let constraints = vec![
+            self.indicator
+                .leadingAnchor()
+                .constraintEqualToAnchor(&pill.leadingAnchor()),
+            self.indicator
+                .trailingAnchor()
+                .constraintEqualToAnchor(&pill.trailingAnchor()),
+            self.indicator
+                .topAnchor()
+                .constraintEqualToAnchor(&pill.topAnchor()),
+            self.indicator
+                .bottomAnchor()
+                .constraintEqualToAnchor(&pill.bottomAnchor()),
+        ];
+        let old = self.indicator_constraints.replace(constraints.clone());
+        objc2_app_kit::NSLayoutConstraint::deactivateConstraints(
+            &objc2_foundation::NSArray::from_retained_slice(&old),
+        );
+        activate(&constraints);
+        if animated && self.switch.window().is_some() {
+            let switch = self.switch.clone();
+            crate::motion::animate(0.34, true, move || switch.layoutSubtreeIfNeeded(), || {});
         }
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
@@ -326,6 +415,48 @@ impl CinemaBar {
         self.search.setPlaceholderString(Some(&placeholder));
         self.search.setAccessibilityLabel(Some(&placeholder));
         self.search.setToolTip(Some(&placeholder));
+    }
+
+    /// Retints every lit edge and glow, crossfading from the old color.
+    pub fn set_accent(&self, rgb: (f64, f64, f64)) {
+        if accent() == rgb {
+            return;
+        }
+        ACCENT.with(|accent| accent.set(rgb));
+        crate::motion::crossfade(&self.root, 0.7);
+        for island in &self.islands {
+            glow(island, EDGE, HALO);
+        }
+        if self.search.currentEditor().is_some() {
+            glow(&self.search_frame, 1., 0.9);
+        }
+        self.glyph.setContentTintColor(Some(&accent_alpha(0.8)));
+        self.indicator.setFillColor(&accent_alpha(0.22));
+        self.indicator.setBorderColor(&accent_alpha(0.6));
+        for bar in &self.bars {
+            bar.setFillColor(&accent_alpha(0.95));
+        }
+    }
+
+    /// Shows the dancing bars beside Music while it plays.
+    pub fn set_music_playing(&self, playing: bool) {
+        if playing == !self.equalizer.isHidden() {
+            return;
+        }
+        self.equalizer.setHidden(!playing);
+        for (bar, period) in self.bars.iter().zip([0.9, 1.25, 0.75]) {
+            if playing {
+                crate::motion::pulse_height(bar, 0.25, period);
+            } else {
+                crate::motion::stop(bar);
+            }
+        }
+    }
+
+    /// Something was just saved: the Up Next button and count hop.
+    pub fn land(&self) {
+        crate::motion::bounce(&self.queue);
+        crate::motion::bounce(&self.count);
     }
 
     pub fn set_saved(&self, saved: Option<bool>) {

@@ -38,7 +38,7 @@ impl AppDelegate {
         ivars.mode.set(mode);
         self.set_queue_visible(false);
         if let Some(bar) = ivars.bar.get() {
-            bar.set_mode(mode);
+            bar.set_mode(mode, true);
             let field = &bar.search;
             let query = self
                 .current_url()
@@ -57,11 +57,13 @@ impl AppDelegate {
         {
             self.reload_in(mode);
         }
+        self.crossfade_panes();
         self.show_active_pane();
         self.reload_sidebar();
         self.update_window_title();
         self.update_backdrop();
         self.update_now_playing();
+        self.update_accent();
     }
 
     /// YouTube Music's player bar changed: keep its track, fetch new artwork, refresh the card.
@@ -81,8 +83,11 @@ impl AppDelegate {
         {
             load_image(url, AppDelegate::on_artwork);
         }
+        let title = track.title.clone();
         *ivars.track.borrow_mut() = track;
         self.update_now_playing();
+        self.update_accent();
+        self.sleep_at_track_change(&title);
     }
 
     /// Shows downloaded artwork if it still belongs to the current track.
@@ -97,13 +102,19 @@ impl AppDelegate {
         };
         *ivars.artwork.borrow_mut() = Some((url.to_owned(), image));
         self.update_now_playing();
+        self.on_accent_image(url, bytes);
     }
 
     /// The sidebar card shows what Music is playing while the YouTube section is shown; in the
     /// Music section YouTube Music's own player bar is on screen.
     pub(crate) fn update_now_playing(&self) {
         self.update_music_status_item();
+        self.update_mini_player();
         let ivars = self.ivars();
+        if let Some(bar) = ivars.bar.get() {
+            let track = ivars.track.borrow();
+            bar.set_music_playing(track.playing && !track.title.is_empty());
+        }
         let Some(card) = ivars.now_playing.get() else {
             return;
         };

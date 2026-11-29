@@ -23,10 +23,10 @@ impl AppDelegate {
         let mtm = self.mtm();
         Some(match self.row_at(row)? {
             Row::Saved(index) => {
-                let (label, music, thumbnail) = self.with_state(|state| {
+                let (label, music, thumbnail, progress) = self.with_state(|state| {
                     state.up_next.get(index).map(|item| {
                         let music = Url::parse(&item.url).is_ok_and(|url| is_music_url(&url));
-                        (item.label(), music, item.thumbnail_url())
+                        (item.label(), music, item.thumbnail_url(), item.progress())
                     })
                 })??;
                 let symbol = if music {
@@ -35,7 +35,15 @@ impl AppDelegate {
                     "play.rectangle"
                 };
                 let image = thumbnail.and_then(|url| self.thumbnail(url));
-                ui::saved_cell(mtm, &label, image.as_deref(), symbol)
+                ui::saved_cell(
+                    mtm,
+                    &label,
+                    image.as_deref(),
+                    symbol,
+                    progress,
+                    self.as_ref(),
+                    (sel!(rowPlay:), sel!(rowRemove:)),
+                )
             }
             Row::EmptyHint => ui::hint_cell(
                 mtm,
@@ -187,6 +195,7 @@ impl AppDelegate {
         if let Some(bar) = self.ivars().bar.get() {
             bar.set_queue_count(count);
         }
+        self.update_lists();
         let badge = (count > 0).then(|| ns(&count.to_string()));
         NSApplication::sharedApplication(self.mtm())
             .dockTile()
@@ -282,15 +291,35 @@ impl AppDelegate {
             check(mode == Mode::YouTube)
         } else if action == sel!(toggleAutoNext:) {
             check(queue::auto_next_enabled())
+        } else if action == sel!(toggleResume:) {
+            check(playback::page_prefs().resume)
+        } else if action == sel!(toggleFocus:) {
+            check(playback::page_prefs().focus)
+        } else if action == sel!(setQuality:) {
+            check(item.tag() == self.quality_index())
+        } else if action == sel!(setSleepTimer:) {
+            check(item.tag() == self.ivars().sleep_choice.get())
+        } else if action == sel!(toggleMiniPlayer:) {
+            check(self.mini_player_visible());
+            self.mini_player_visible() || !self.ivars().track.borrow().title.is_empty()
+        } else if action == sel!(checkForUpdates:) {
+            item.setTitle(&ns(&self.update_menu_title()));
+            true
+        } else if action == sel!(switchList:) {
+            let open = self.with_state(|state| state.list_title().to_owned());
+            check(open.is_some() && open == self.list_for_item(item))
+        } else if action == sel!(deleteList:) {
+            self.with_state(|state| !state.other_lists.is_empty())
+                .unwrap_or(false)
+        } else if action == sel!(newList:)
+            || action == sel!(renameList:)
+            || action == sel!(importLists:)
+        {
+            self.with_state(|_| ()).is_some()
         } else if action == sel!(toggleMusicMenuBar:) {
             check(status_item::music_menu_bar_enabled())
         } else if action == sel!(toggleQueue:) {
-            check(
-                self.ivars()
-                    .queue_panel
-                    .get()
-                    .is_some_and(|panel| !panel.isHidden()),
-            )
+            check(self.ivars().queue_open.get())
         } else if action == sel!(showMusic:) {
             check(mode == Mode::Music)
         } else if action == sel!(togglePictureInPicture:) {
@@ -330,6 +359,15 @@ impl AppDelegate {
                 .is_some_and(|index| index + 1 < count)
         } else {
             true
+        }
+    }
+
+    /// The Up Next index of the row holding `view` (a row's hover button).
+    pub(crate) fn saved_index_of(&self, view: &NSView) -> Option<usize> {
+        let table = self.ivars().sidebar.get()?;
+        match self.row_at(table.rowForView(view))? {
+            Row::Saved(index) => Some(index),
+            Row::EmptyHint => None,
         }
     }
 

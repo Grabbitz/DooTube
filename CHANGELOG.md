@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### A livelier, more modern look
+
+- **New app icon**: a dark teal squircle with a glowing, rounded play mark and a single amber dot.
+- **Ambient accent**: the toolbar's lit edges, the Up Next panel, and the Mini Player take the dominant color of the open video's thumbnail (or Music's artwork) and crossfade as it changes. Gray pictures keep the icon's teal.
+- **Saving feels like saving**: the page shrinks into the Up Next button, which hops with its count. Adding from a link's context menu hops too.
+- **Up Next** springs in from the right and fades out. Rows show how far each saved video was watched, as a bar on the thumbnail and a percentage, and Play and Remove buttons appear under the pointer.
+- **Command palette** (File, ⌘K): one box that finds any menu command (with its shortcut), every saved video in every list, and the other lists. ↑/↓ and Return, or click.
+- **Sections switch with motion**: the lit pill slides between YouTube and Music with a slight overshoot, and the pages crossfade.
+- **Equalizer bars** dance beside Music while it plays.
+- **Mini Player, redesigned**: borderless and rounded over the track's blurred artwork, with a seek bar. The title gives way to the controls under the pointer. Dropped anywhere, it glides to the nearest screen corner.
+- **Notices** have an icon (amber for problems), spring up, and fade away.
+- **Haptics**: a Force Touch trackpad taps as a dragged Up Next row passes each gap, and once more when it drops.
+- **Loading** shows the app icon breathing in a soft glow instead of a spinner.
+
+### Features
+
+- **Resume where you left off** for every YouTube video, not only saved ones: DooTube remembers the last 300 videos in the page's own storage, so videos opened from YouTube's feeds resume too. Links that name a time still start there. Controls → Resume Videos Where You Left Off turns it off.
+- **Focus Mode** (View, ⇧⌘F) hides comments, suggested videos, and end-screen cards on watch pages.
+- **Video Quality** (Controls): Auto, 2160p, 1440p, 1080p, 720p, or 480p. Each video plays at that quality, or the best one it offers below it.
+- **Sleep Timer** (Controls): pause after 15, 30, 45, or 60 minutes, or when the current video or Music track ends. YouTube's autoplay countdown is cancelled too. Music has no end-of-track event, so that choice pauses a moment into the next track.
+- **Mini Player** (View, ⌃⌘M): a floating window with YouTube Music's artwork, track, and controls. Click the artwork to return to Music. While it is open, Music keeps playing when the main window is closed, minimized, or hidden.
+- **Lists**: Up Next → Lists opens, creates, renames, and deletes lists; the drawer shows the open list's name. File → Export Lists… saves every list as JSON; Import Lists… adds the videos from such a file to the lists of the same names. Imports keep only YouTube links.
+- **Open links from other apps**: Services → Open in DooTube for a selected link, `open -a DooTube <link>`, and `dootube://open?url=…` / `dootube://search?q=…` links. A link that launches DooTube opens instead of Home.
+- **Update check**: once a day DooTube asks GitHub's API for the latest release and shows a notice when a newer one exists. DooTube → Check for Updates… checks now, or opens the download page once an update is known.
+
 ## 0.5.0 — 2026-11-14
 
 - Right-click a video link on a YouTube or YouTube Music page for **Add to Up Next** and **Play Next** (right after the open video, or first when the open page isn't saved). A link that is already saved says so.

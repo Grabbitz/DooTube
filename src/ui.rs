@@ -1,16 +1,15 @@
 //! Small AppKit builders for DooTube's native chrome.
 use objc2::{
-    MainThreadOnly, Message,
+    AllocAnyThread, MainThreadOnly, Message,
     rc::Retained,
     runtime::{AnyObject, Bool, Sel},
 };
 use objc2_app_kit::{
-    NSBezierPath, NSBox, NSBoxType, NSButton, NSColor, NSCompositingOperation, NSControlSize,
-    NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageScaling,
-    NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraint,
-    NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSStackView, NSTableCellView, NSTextAlignment, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSBezierPath, NSBox, NSBoxType, NSButton, NSColor, NSCompositingOperation, NSFont,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration,
+    NSImageView, NSLayoutAttribute, NSLayoutConstraint, NSLayoutConstraintOrientation,
+    NSLineBreakMode, NSMenu, NSMenuItem, NSStackView, NSTableCellView, NSTextAlignment,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString,
@@ -100,6 +99,17 @@ pub fn add_menu(
     title: &str,
     items: Vec<Option<Retained<NSMenuItem>>>,
 ) -> Retained<NSMenu> {
+    let (holder, menu) = submenu(mtm, title, items);
+    main.addItem(&holder);
+    menu
+}
+
+/// A menu item that opens a submenu of `items`; `None` entries become separators.
+pub fn submenu(
+    mtm: MainThreadMarker,
+    title: &str,
+    items: Vec<Option<Retained<NSMenuItem>>>,
+) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns(title));
     for item in items {
         match item {
@@ -109,8 +119,7 @@ pub fn add_menu(
     }
     let holder = menu_item(mtm, title, None, "", None);
     holder.setSubmenu(Some(&menu));
-    main.addItem(&holder);
-    menu
+    (holder, menu)
 }
 
 /// A rounded box with a hairline edge: the shape of every capsule and floating surface.
@@ -144,16 +153,71 @@ pub fn thumbnail_image(image: &NSImage) -> Retained<NSImage> {
     rounded_image_sized(image, THUMBNAIL_SIZE, 8.)
 }
 
-/// Up Next row: the video's [`thumbnail_image`] (or `symbol_name` until it loads) and its title.
-/// The thumbnail box keeps its size either way, so titles don't shift when it arrives.
+objc2::define_class!(
+    /// An Up Next row that shows its Play and Remove buttons while the pointer is over it.
+    #[unsafe(super(NSTableCellView, NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct HoverCell;
+
+    impl HoverCell {
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &objc2_app_kit::NSEvent) {
+            self.show_actions(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &objc2_app_kit::NSEvent) {
+            self.show_actions(false);
+        }
+    }
+);
+
+/// Identifies a row's hover-only buttons among its subviews.
+const ACTIONS_ID: &str = "dootube.row-actions";
+
+impl HoverCell {
+    fn show_actions(&self, shown: bool) {
+        use objc2_app_kit::{NSAnimatablePropertyContainer, NSUserInterfaceItemIdentification};
+        for view in self.subviews().iter() {
+            if view
+                .identifier()
+                .is_some_and(|id| id.to_string() == ACTIONS_ID)
+            {
+                view.animator().setAlphaValue(if shown { 1. } else { 0. });
+            }
+        }
+    }
+}
+
+/// Up Next row: the video's [`thumbnail_image`] (or `symbol_name` until it loads) with how far
+/// it was watched, and its title. Play and Remove buttons (sending `play` and `remove` to
+/// `target`) appear while the pointer is over the row. The thumbnail box keeps its size either
+/// way, so titles don't shift when it arrives.
 pub fn saved_cell(
     mtm: MainThreadMarker,
     title: &str,
     thumbnail: Option<&NSImage>,
     symbol_name: &str,
+    progress: Option<f64>,
+    target: &AnyObject,
+    (play, remove): (Sel, Sel),
 ) -> Retained<NSView> {
     let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(220., SAVED_ROW_HEIGHT));
-    let cell = NSTableCellView::initWithFrame(NSTableCellView::alloc(mtm), frame);
+    let cell: Retained<HoverCell> =
+        unsafe { objc2::msg_send![HoverCell::alloc(mtm), initWithFrame: frame] };
+    let area = unsafe {
+        objc2_app_kit::NSTrackingArea::initWithRect_options_owner_userInfo(
+            objc2_app_kit::NSTrackingArea::alloc(),
+            NSRect::ZERO,
+            objc2_app_kit::NSTrackingAreaOptions::MouseEnteredAndExited
+                | objc2_app_kit::NSTrackingAreaOptions::ActiveInKeyWindow
+                | objc2_app_kit::NSTrackingAreaOptions::InVisibleRect,
+            Some(&cell),
+            None,
+        )
+    };
+    cell.addTrackingArea(&area);
+    let cell = cell.into_super();
     let icon = NSImageView::new(mtm);
     icon.setTranslatesAutoresizingMaskIntoConstraints(false);
     match thumbnail {
@@ -184,10 +248,108 @@ pub fn saved_cell(
     let detail = label(mtm, kind);
     detail.setFont(Some(&NSFont::systemFontOfSize(11.)));
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let detail_text = match progress {
+        Some(progress) if progress > 0. => {
+            format!("{kind} · {}% watched", (progress * 100.).round())
+        }
+        _ => kind.to_owned(),
+    };
+    detail.setStringValue(&ns(&detail_text));
     cell.setToolTip(Some(&ns(&format!("{title} · {kind}"))));
     cell.addSubview(&icon);
     cell.addSubview(&text);
     cell.addSubview(&detail);
+    // How far it was watched: a thin accent bar along the thumbnail's bottom edge.
+    if let Some(progress) = progress.filter(|progress| *progress > 0.) {
+        let track = surface(mtm, 1.5, &NSColor::colorWithWhite_alpha(1., 0.28));
+        track.setBorderWidth(0.);
+        let fill = surface(mtm, 1.5, &crate::cinema_bar::accent_alpha(1.));
+        fill.setBorderWidth(0.);
+        icon.addSubview(&track);
+        track.addSubview(&fill);
+        let inner = THUMBNAIL_SIZE.width - 12.;
+        activate(&[
+            track
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&icon.leadingAnchor(), 6.),
+            track
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&icon.trailingAnchor(), -6.),
+            track
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&icon.bottomAnchor(), -4.),
+            track.heightAnchor().constraintEqualToConstant(3.),
+            fill.leadingAnchor()
+                .constraintEqualToAnchor(&track.leadingAnchor()),
+            fill.topAnchor().constraintEqualToAnchor(&track.topAnchor()),
+            fill.bottomAnchor()
+                .constraintEqualToAnchor(&track.bottomAnchor()),
+            fill.widthAnchor()
+                .constraintEqualToConstant((inner * progress).max(3.)),
+        ]);
+    }
+    // Hover-only actions, on a capsule over the end of the title.
+    let actions = surface(mtm, 15., &crate::cinema_bar::raised_color());
+    let buttons = NSStackView::new(mtm);
+    buttons.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    buttons.setSpacing(2.);
+    buttons.setTranslatesAutoresizingMaskIntoConstraints(false);
+    for (name, description, action, tint) in [
+        (
+            "play.fill",
+            "Play",
+            play,
+            crate::cinema_bar::accent_alpha(1.),
+        ),
+        (
+            "xmark",
+            "Remove from Up Next",
+            remove,
+            NSColor::secondaryLabelColor(),
+        ),
+    ] {
+        let button = NSButton::new(mtm);
+        button.setBordered(false);
+        button.setTitle(&ns(""));
+        button.setImage(symbol(name, description).as_deref());
+        button.setContentTintColor(Some(&tint));
+        button.setToolTip(Some(&ns(description)));
+        button.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe {
+            button.setTarget(Some(target));
+            button.setAction(Some(action));
+        }
+        activate(&[
+            button.widthAnchor().constraintEqualToConstant(26.),
+            button.heightAnchor().constraintEqualToConstant(26.),
+        ]);
+        buttons.addArrangedSubview(&button);
+    }
+    actions.addSubview(&buttons);
+    {
+        use objc2_app_kit::NSUserInterfaceItemIdentification;
+        actions.setIdentifier(Some(&ns(ACTIONS_ID)));
+    }
+    actions.setAlphaValue(0.);
+    cell.addSubview(&actions);
+    activate(&[
+        buttons
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&actions.leadingAnchor(), 3.),
+        buttons
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&actions.trailingAnchor(), -3.),
+        buttons
+            .centerYAnchor()
+            .constraintEqualToAnchor(&actions.centerYAnchor()),
+        actions.heightAnchor().constraintEqualToConstant(30.),
+        actions
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&cell.trailingAnchor(), -4.),
+        actions
+            .centerYAnchor()
+            .constraintEqualToAnchor(&cell.centerYAnchor()),
+    ]);
     unsafe {
         // Not the cell's imageView: the source list would tint the thumbnail on selection.
         cell.setTextField(Some(&text));
@@ -266,7 +428,8 @@ pub fn hint_cell(mtm: MainThreadMarker, text: &str) -> Retained<NSView> {
 /// Centered first-load and failure state shown before the YouTube page renders.
 pub struct Placeholder {
     pub root: Retained<NSStackView>,
-    spinner: Retained<NSProgressIndicator>,
+    /// The app icon, breathing in a soft glow while a section loads.
+    logo: Retained<NSImageView>,
     icon: Retained<NSImageView>,
     title: Retained<NSTextField>,
     detail: Retained<NSTextField>,
@@ -275,10 +438,20 @@ pub struct Placeholder {
 
 impl Placeholder {
     pub fn new(mtm: MainThreadMarker) -> Self {
-        let spinner = NSProgressIndicator::new(mtm);
-        spinner.setStyle(NSProgressIndicatorStyle::Spinning);
-        spinner.setControlSize(NSControlSize::Regular);
-        spinner.setDisplayedWhenStopped(false);
+        let logo = NSImageView::new(mtm);
+        if let Some(icon) =
+            objc2_app_kit::NSApplication::sharedApplication(mtm).applicationIconImage()
+        {
+            logo.setImage(Some(&rounded_image(&icon, 96., 0.)));
+        }
+        logo.setImageScaling(NSImageScaling::ScaleNone);
+        logo.setWantsLayer(true);
+        if let Some(layer) = logo.layer() {
+            layer.setShadowColor(Some(&crate::cinema_bar::accent_alpha(1.).CGColor()));
+            layer.setShadowOpacity(0.55);
+            layer.setShadowRadius(28.);
+            layer.setShadowOffset(NSSize::new(0., 0.));
+        }
         let icon = NSImageView::new(mtm);
         let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(34., unsafe {
             NSFontWeightRegular
@@ -301,7 +474,7 @@ impl Placeholder {
         root.setSpacing(8.);
         root.setTranslatesAutoresizingMaskIntoConstraints(false);
         for view in [
-            spinner.as_ref() as &NSView,
+            logo.as_ref() as &NSView,
             icon.as_ref(),
             title.as_ref(),
             detail.as_ref(),
@@ -311,9 +484,10 @@ impl Placeholder {
         }
         root.setCustomSpacing_afterView(12., &icon);
         root.setCustomSpacing_afterView(20., &detail);
+        root.setCustomSpacing_afterView(18., &logo);
         let placeholder = Self {
             root,
-            spinner,
+            logo,
             icon,
             title,
             detail,
@@ -323,7 +497,8 @@ impl Placeholder {
         placeholder
     }
 
-    /// Spinner plus a single status line. No progress number — the page doesn't report one.
+    /// The breathing logo plus a single status line. No progress number — the page doesn't
+    /// report one.
     pub fn show_loading(&self, title: &str) {
         for view in [
             self.icon.as_ref() as &NSView,
@@ -334,14 +509,19 @@ impl Placeholder {
         }
         self.title.setStringValue(&ns(title));
         self.title.setHidden(false);
-        self.spinner.setHidden(false);
-        unsafe { self.spinner.startAnimation(None) };
+        self.title
+            .setTextColor(Some(&NSColor::secondaryLabelColor()));
+        if self.logo.isHidden() || self.root.isHidden() {
+            self.logo.setHidden(false);
+            crate::motion::breathe(&self.logo, 0.45);
+        }
         self.root.setHidden(false);
     }
 
     pub fn show_failure(&self, symbol_name: &str, title: &str, detail: &str) {
-        unsafe { self.spinner.stopAnimation(None) };
-        self.spinner.setHidden(true);
+        crate::motion::stop(&self.logo);
+        self.logo.setHidden(true);
+        self.title.setTextColor(Some(&NSColor::labelColor()));
         self.icon.setImage(symbol(symbol_name, title).as_deref());
         self.title.setStringValue(&ns(title));
         self.detail.setStringValue(&ns(detail));
@@ -357,7 +537,7 @@ impl Placeholder {
     }
 
     pub fn hide(&self) {
-        unsafe { self.spinner.stopAnimation(None) };
+        crate::motion::stop(&self.logo);
         self.root.setHidden(true);
     }
 }
@@ -365,8 +545,42 @@ impl Placeholder {
 /// Floating message near the bottom of the content area.
 pub struct Notice {
     pub root: Retained<NSBox>,
+    icon: Retained<NSImageView>,
     label: Retained<NSTextField>,
     pub close: Retained<NSButton>,
+}
+
+/// The glyph and whether it is a warning (amber) for a notice's text.
+pub fn notice_symbol(text: &str) -> (&'static str, bool) {
+    let lower = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if has(&[
+        "couldn't",
+        "can't",
+        "didn't",
+        "blocked",
+        "isn't",
+        "unreadable",
+        "not supported",
+        "only youtube",
+        "not a valid",
+    ]) {
+        ("exclamationmark.triangle.fill", true)
+    } else if has(&["sleep"]) {
+        ("moon.zzz.fill", false)
+    } else if has(&["focus mode"]) {
+        ("eye.slash.fill", false)
+    } else if has(&["speed"]) {
+        ("gauge.with.dots.needle.67percent", false)
+    } else if has(&["available", "update", "latest version"]) {
+        ("arrow.down.circle.fill", false)
+    } else if has(&["added", "imported", "exported", "playing next", "saved"]) {
+        ("checkmark.circle.fill", false)
+    } else if has(&["browser"]) {
+        ("safari.fill", false)
+    } else {
+        ("info.circle.fill", false)
+    }
 }
 
 impl Notice {
@@ -374,20 +588,36 @@ impl Notice {
         let root = surface(mtm, 14., &crate::cinema_bar::raised_color());
         let label = NSTextField::wrappingLabelWithString(&ns(""), mtm);
         label.setPreferredMaxLayoutWidth(440.);
+        label.setFont(Some(&NSFont::systemFontOfSize_weight(13., unsafe {
+            objc2_app_kit::NSFontWeightMedium
+        })));
         label.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let icon = NSImageView::new(mtm);
+        icon.setSymbolConfiguration(Some(
+            &NSImageSymbolConfiguration::configurationWithPointSize_weight(15., unsafe {
+                NSFontWeightSemibold
+            }),
+        ));
+        icon.setTranslatesAutoresizingMaskIntoConstraints(false);
         let close = unsafe { NSButton::buttonWithTitle_target_action(&ns(""), None, None, mtm) };
         close.setImage(symbol("xmark.circle.fill", "Dismiss").as_deref());
         close.setBordered(false);
         close.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
         close.setTranslatesAutoresizingMaskIntoConstraints(false);
         let content = NSView::new(mtm);
+        content.addSubview(&icon);
         content.addSubview(&label);
         content.addSubview(&close);
         root.setContentView(Some(&content));
         activate(&[
+            icon.leadingAnchor()
+                .constraintEqualToAnchor_constant(&content.leadingAnchor(), 14.),
+            icon.centerYAnchor()
+                .constraintEqualToAnchor(&content.centerYAnchor()),
+            icon.widthAnchor().constraintEqualToConstant(20.),
             label
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&content.leadingAnchor(), 14.),
+                .constraintEqualToAnchor_constant(&icon.trailingAnchor(), 10.),
             label
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&content.topAnchor(), 10.),
@@ -405,16 +635,56 @@ impl Notice {
                 .constraintEqualToAnchor(&content.centerYAnchor()),
         ]);
         root.setHidden(true);
-        Self { root, label, close }
+        Self {
+            root,
+            icon,
+            label,
+            close,
+        }
     }
 
+    /// Shows `text` with its glyph in the accent (or amber for a warning), springing up from
+    /// below when the notice wasn't already showing.
     pub fn show(&self, text: &str) {
+        let (name, warning) = notice_symbol(text);
+        self.icon.setImage(symbol(name, "").as_deref());
+        let tint = if warning {
+            crate::cinema_bar::warm_color()
+        } else {
+            crate::cinema_bar::accent_alpha(1.)
+        };
+        self.icon.setContentTintColor(Some(&tint));
         self.label.setStringValue(&ns(text));
+        let appearing = self.root.isHidden() || self.root.alphaValue() < 1.;
+        self.root.setAlphaValue(1.);
         self.root.setHidden(false);
+        if appearing {
+            crate::motion::spring_in(&self.root, 0., -18.);
+        } else {
+            crate::motion::bounce(&self.icon);
+        }
     }
 
+    /// Fades the notice out.
     pub fn hide(&self) {
-        self.root.setHidden(true);
+        if self.root.isHidden() {
+            return;
+        }
+        let (root, fading) = (self.root.clone(), self.root.clone());
+        crate::motion::animate(
+            0.2,
+            false,
+            move || {
+                use objc2_app_kit::NSAnimatablePropertyContainer;
+                fading.animator().setAlphaValue(0.);
+            },
+            move || {
+                // Shown again while fading out: `show` set it back to opaque.
+                if root.alphaValue() == 0. {
+                    root.setHidden(true);
+                }
+            },
+        );
     }
 }
 /// A compact, actionable countdown above the page, away from the player's controls.
