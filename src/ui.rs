@@ -566,6 +566,12 @@ pub fn notice_symbol(text: &str) -> (&'static str, bool) {
         "not a valid",
     ]) {
         ("exclamationmark.triangle.fill", true)
+    } else if has(&["skipped"]) {
+        ("forward.end.fill", false)
+    } else if has(&["loop"]) {
+        ("repeat", false)
+    } else if has(&["pictures"]) {
+        ("camera.fill", false)
     } else if has(&["sleep"]) {
         ("moon.zzz.fill", false)
     } else if has(&["focus mode"]) {

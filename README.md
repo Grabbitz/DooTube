@@ -36,6 +36,8 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Open links from other apps**: select a YouTube link and choose Services → Open in DooTube, run `open -a DooTube <link>`, or use `dootube://open?url=<link>` and `dootube://search?q=<text>` links.
 - **Command palette** (⌘K): find and run any command, saved video, or list.
 - **Ambient look**: the toolbar's glow takes its color from what you're watching or listening to.
+- **Settings** (⌘,): start section, accent color, Reduce motion, background playback, Shorts, and more.
+- **Beta** (Settings → Beta): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
 - **Video full screen**: press F and the video zooms out to fill the screen. Press F or Esc to zoom back.
@@ -48,6 +50,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 | --- | --- |
 | ⌘L | Search |
 | ⌘K | Command palette |
+| ⌘, | Settings |
 | ⌘[ / ⌘] | Back / Forward |
 | ⇧⌘H | Home |
 | ⌘R | Reload |

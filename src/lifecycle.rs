@@ -6,6 +6,9 @@ impl AppDelegate {
     /// Pauses and suspends media while the window is away, except a video in Picture in Picture,
     /// which stays visible in its own floating window, and Music while the Mini Player is open.
     pub(crate) fn pause_web(&self) {
+        if settings::flag(settings::BACKGROUND) {
+            return;
+        }
         self.pause_media(self.mini_player_visible());
     }
 

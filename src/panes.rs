@@ -36,6 +36,14 @@ impl AppDelegate {
         }
         let ivars = self.ivars();
         ivars.mode.set(mode);
+        settings::set_choice(
+            settings::LAST_SECTION,
+            if mode == Mode::Music {
+                "music"
+            } else {
+                "youtube"
+            },
+        );
         self.set_queue_visible(false);
         if let Some(bar) = ivars.bar.get() {
             bar.set_mode(mode, true);

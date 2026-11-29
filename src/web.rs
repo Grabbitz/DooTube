@@ -256,6 +256,10 @@ pub enum PageMessage {
     /// YouTube Music's player bar changed track or play state.
     #[serde(rename = "nowplaying")]
     NowPlaying(Track),
+    /// The watch page started video `id`; DooTube answers with its SponsorBlock segments.
+    Segments { id: String },
+    /// A sponsor segment `seconds` long was skipped.
+    Skipped { seconds: f64 },
     /// Where YouTube Music's track is, about once a second while it plays.
     #[serde(rename = "musicprogress")]
     MusicProgress { position: f64, duration: f64 },
@@ -480,6 +484,10 @@ pub struct PagePrefs {
     pub focus: bool,
     /// A [`QUALITIES`] level, or empty for automatic.
     pub quality: &'static str,
+    /// Hide Shorts shelves in feeds and search.
+    pub hide_shorts: bool,
+    /// Ask DooTube for SponsorBlock segments and skip them.
+    pub sponsorblock: bool,
 }
 
 /// Applies changed settings to an open page; new pages get them from [`page_script`].
@@ -505,7 +513,10 @@ pub fn page_script(prefs: PagePrefs) -> String {
   }}
   const post = (message) => window.webkit.messageHandlers.{MESSAGE_HANDLER}.postMessage(JSON.stringify(message));
   let prefs = {prefs};
-  const applyPrefs = () => document.documentElement.toggleAttribute("data-dootube-focus", prefs.focus);
+  const applyPrefs = () => {{
+    document.documentElement.toggleAttribute("data-dootube-focus", prefs.focus);
+    document.documentElement.toggleAttribute("data-dootube-hide-shorts", prefs.hide_shorts);
+  }};
   window.__dootubeSetPrefs = (next) => {{ prefs = next; applyPrefs(); }};
   applyPrefs();
   const report = (event) => {{
@@ -533,6 +544,29 @@ pub fn page_script(prefs: PagePrefs) -> String {
     const title = (heading && heading.textContent || link && link.getAttribute("title") || "").trim().slice(0, 200);
     post({{ type: "contextlink", url: link ? link.href : "", title }});
   }}, true);
+  // A–B loop (Settings → Beta): `a` marks the start, `b` the end, `clear` stops. The loop
+  // belongs to the playing element and ends when it loads another video.
+  window.__dootubeLoop = (command) => {{
+    const videos = [...document.querySelectorAll("video")].filter((video) => video.readyState > 0);
+    const video = videos.find((video) => !video.paused) || videos[0];
+    if (!video) return "none";
+    if (command === "clear") {{ video.__dootubeLoop = null; return "clear"; }}
+    const loop = video.__dootubeLoop || (video.__dootubeLoop = {{ a: null, b: null }});
+    if (command === "a") {{
+      loop.a = video.currentTime;
+      if (loop.b !== null && loop.b <= loop.a) loop.b = null;
+      return "a:" + loop.a;
+    }}
+    if (loop.a === null || video.currentTime <= loop.a + 0.5) return "needa";
+    loop.b = video.currentTime;
+    video.currentTime = loop.a;
+    return "b:" + loop.a + ":" + loop.b;
+  }};
+  document.addEventListener("timeupdate", (event) => {{
+    const video = event.target, loop = video && video.__dootubeLoop;
+    if (loop && loop.a !== null && loop.b !== null && video.currentTime >= loop.b) video.currentTime = loop.a;
+  }}, true);
+  document.addEventListener("loadstart", (event) => {{ if (event.target) event.target.__dootubeLoop = null; }}, true);
   document.addEventListener("enterpictureinpicture", () => post({{ type: "pip", active: true }}), true);
   document.addEventListener("leavepictureinpicture", () => post({{ type: "pip", active: false }}), true);
   if (["www.youtube.com", "youtube.com", "m.youtube.com"].includes(host)) {{
@@ -584,6 +618,34 @@ pub fn page_script(prefs: PagePrefs) -> String {
       if (params.has("t") || params.has("start") || main.video.currentTime > 5) return;
       const at = resumeTimes()[id];
       if (at && at < main.video.duration - 20) main.video.currentTime = at;
+    }}, true);
+    // SponsorBlock (Settings → Beta): DooTube fetches a video's segments when it starts; each
+    // is skipped once, outside ads.
+    let segmentsAsked = "", segmentsFor = "", segments = [], skipped = new Set();
+    window.__dootubeSegments = (id, list) => {{
+      if (id !== watchId()) return;
+      segmentsFor = id;
+      segments = list;
+      skipped = new Set();
+    }};
+    document.addEventListener("playing", () => {{
+      const id = watchId();
+      if (!prefs.sponsorblock || !mainVideo() || !id || id === segmentsAsked) return;
+      segmentsAsked = id;
+      segments = [];
+      post({{ type: "segments", id }});
+    }}, true);
+    document.addEventListener("timeupdate", (event) => {{
+      if (!prefs.sponsorblock || !segments.length || segmentsFor !== watchId()) return;
+      const main = mainVideo();
+      if (!main || event.target !== main.video) return;
+      const now = main.video.currentTime;
+      const index = segments.findIndex(([start, end], index) => !skipped.has(index) && now >= start && now < end - 0.5);
+      if (index < 0) return;
+      skipped.add(index);
+      const [start, end] = segments[index];
+      main.video.currentTime = end;
+      post({{ type: "skipped", seconds: end - Math.max(start, now) }});
     }}, true);
     // Picks the chosen quality (or the best below it) once per video.
     const levels = ["highres", "hd2880", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];

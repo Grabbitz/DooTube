@@ -34,6 +34,8 @@ pub(crate) fn page_prefs() -> web::PagePrefs {
             .map(|(_, level)| *level)
             .find(|level| *level == quality)
             .unwrap_or(""),
+        hide_shorts: settings::flag(settings::HIDE_SHORTS),
+        sponsorblock: settings::flag(settings::SPONSORBLOCK),
     }
 }
 
@@ -62,12 +64,13 @@ pub(crate) fn install_page_scripts(controller: &WKUserContentController, mtm: Ma
 
 impl AppDelegate {
     /// Saves a changed setting, then applies it to open pages and to the pages opened next.
-    fn apply_page_prefs(&self) {
+    pub(crate) fn apply_page_prefs(&self) {
         let Some(pane) = self.pane(Mode::YouTube) else {
             return;
         };
         let controller = unsafe { pane.web.configuration().userContentController() };
         install_page_scripts(&controller, self.mtm());
+        self.refresh_settings();
         for mode in Mode::ALL {
             if let Some(pane) = self.pane(mode) {
                 run_js(&pane.web, &web::set_prefs_script(page_prefs()));

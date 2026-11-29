@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod account;
+mod beta;
 mod cinema_bar;
 mod core;
 mod effects;
@@ -15,6 +16,7 @@ mod palette;
 mod panes;
 mod playback;
 mod queue;
+mod settings;
 mod sidebar;
 mod status_item;
 mod suggestions;
@@ -226,6 +228,12 @@ struct AppIvars {
     /// Up Next is open (its panel may still be fading out).
     queue_open: Cell<bool>,
     palette: OnceCell<palette::Palette>,
+    settings_window: RefCell<Option<Retained<NSWindow>>>,
+    /// Each Settings control with the key it edits, to show current values.
+    settings_controls: RefCell<Vec<(&'static str, Retained<NSControl>)>>,
+    /// Carbon hot keys for the any-app shortcuts, and whether their handler is installed.
+    hot_keys: RefCell<Vec<*mut c_void>>,
+    hot_key_handler: Cell<bool>,
 }
 
 /// Seconds for the video zoom into and out of fullscreen.
@@ -433,7 +441,9 @@ define_class!(
     unsafe impl NSApplicationDelegate for AppDelegate {
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
+            self.apply_reduced_motion();
             self.build_window();
+            self.update_global_shortcuts();
             self.update_music_status_item();
             let app = NSApplication::sharedApplication(self.mtm());
             let _: () = unsafe { msg_send![&app, setServicesProvider: self] };
@@ -625,6 +635,16 @@ define_class!(
                 {
                     self.on_now_playing(track);
                 }
+                Some(PageMessage::Segments { id })
+                    if self.mode_of(&web) == Some(Mode::YouTube) && is_youtube_main_frame(message) =>
+                {
+                    self.on_segments_request(id);
+                }
+                Some(PageMessage::Skipped { seconds })
+                    if self.mode_of(&web) == Some(Mode::YouTube) && is_youtube_main_frame(message) =>
+                {
+                    self.on_segment_skipped(seconds);
+                }
                 Some(PageMessage::MusicProgress { position, duration })
                     if self.mode_of(&web) == Some(Mode::Music) && is_music_main_frame(message) =>
                 {
@@ -635,6 +655,8 @@ define_class!(
                 | Some(PageMessage::Fullscreen { .. })
                 | Some(PageMessage::NowPlaying(_))
                 | Some(PageMessage::MusicProgress { .. })
+                | Some(PageMessage::Segments { .. })
+                | Some(PageMessage::Skipped { .. })
                 | Some(PageMessage::Progress { .. })
                 | Some(PageMessage::VideoEnded { .. })
                 | None => {}
@@ -995,6 +1017,30 @@ define_class!(
                 self.open_row(self.row_index(Row::Saved(index)));
             }
         }
+        #[unsafe(method(showSettings:))]
+        fn action_show_settings(&self, _sender: Option<&AnyObject>) {
+            self.show_settings();
+        }
+        #[unsafe(method(settingChanged:))]
+        fn action_setting_changed(&self, sender: &NSControl) {
+            self.setting_changed(sender);
+        }
+        #[unsafe(method(loopStart:))]
+        fn action_loop_start(&self, _sender: Option<&AnyObject>) {
+            self.loop_command("a");
+        }
+        #[unsafe(method(loopEnd:))]
+        fn action_loop_end(&self, _sender: Option<&AnyObject>) {
+            self.loop_command("b");
+        }
+        #[unsafe(method(loopClear:))]
+        fn action_loop_clear(&self, _sender: Option<&AnyObject>) {
+            self.loop_command("clear");
+        }
+        #[unsafe(method(captureFrame:))]
+        fn action_capture_frame(&self, _sender: Option<&AnyObject>) {
+            self.capture_frame();
+        }
         #[unsafe(method(miniPlayerEntered:))]
         fn action_mini_player_entered(&self, _sender: Option<&AnyObject>) {
             self.mini_player_hover(true);
@@ -1242,14 +1288,18 @@ impl AppDelegate {
             drop_row: Cell::new(-1),
             queue_open: Cell::new(false),
             palette: OnceCell::new(),
+            settings_window: RefCell::new(None),
+            settings_controls: RefCell::new(Vec::new()),
+            hot_keys: RefCell::new(Vec::new()),
+            hot_key_handler: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
 }
 
-/// Downloads a small image (account photo or artwork) off the main thread, then hands it to
+/// Downloads a small file (an image, or a short JSON reply) off the main thread, then hands it to
 /// `done` on the app delegate.
-fn load_image(url: String, done: fn(&AppDelegate, &str, Vec<u8>)) {
+fn load_image(url: String, done: impl FnOnce(&AppDelegate, &str, Vec<u8>) + Send + 'static) {
     // ponytail: one small image per account or track, so a plain blocking fetch on a worker thread.
     std::thread::spawn(move || {
         let Some(bytes) = NSURL::URLWithString(&ns(&url))

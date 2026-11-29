@@ -508,6 +508,70 @@ fn save_state_at(state: &AppState, path: &Path) -> std::io::Result<()> {
     fs::rename(temp, path)
 }
 
+/// SponsorBlock's segments for every video whose SHA-256 starts with `prefix` (four hex digits),
+/// so the service never learns which video is being watched.
+pub fn sponsorblock_url(prefix: &str) -> String {
+    format!(
+        "https://sponsor.ajay.app/api/skipSegments/{prefix}?categories=%5B%22sponsor%22%2C%22selfpromo%22%5D"
+    )
+}
+
+/// The (start, end) seconds to skip in `video` from a SponsorBlock hash-prefix reply.
+pub fn parse_skip_segments(bytes: &[u8], video: &str) -> Vec<(f64, f64)> {
+    let Ok(serde_json::Value::Array(videos)) = serde_json::from_slice(bytes) else {
+        return Vec::new();
+    };
+    videos
+        .iter()
+        .filter(|entry| entry.get("videoID").and_then(|id| id.as_str()) == Some(video))
+        .filter_map(|entry| entry.get("segments")?.as_array())
+        .flatten()
+        .filter_map(|segment| {
+            let bounds = segment.get("segment")?.as_array()?;
+            let (start, end) = (bounds.first()?.as_f64()?, bounds.get(1)?.as_f64()?);
+            (start >= 0. && end > start && end.is_finite()).then_some((start, end))
+        })
+        .collect()
+}
+
+/// A video ID that is safe to hash, pass to a page script, or put in a file name.
+pub fn is_plain_video_id(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// A file name for a captured frame of `title` at `seconds`: no path separators or other
+/// characters Finder dislikes, at most 80 characters of title.
+pub fn frame_file_name(title: &str, seconds: f64) -> String {
+    let title: String = title
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | ':' | '\\' | '\0') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect();
+    // No hidden files, and no names that are only dots.
+    let title = title.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let title = if title.is_empty() { "DooTube" } else { title };
+    let seconds = if seconds.is_finite() {
+        seconds.max(0.) as u64
+    } else {
+        0
+    };
+    format!("{title} {}-{:02}.png", seconds / 60, seconds % 60)
+}
+
 /// HSV (each 0…1) of an sRGB color.
 fn hsv(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
     let max = r.max(g).max(b);
@@ -717,6 +781,38 @@ mod tests {
         assert_eq!(state.merge(imported), 2);
         assert_eq!(state.up_next.len(), 2);
         assert_eq!(state.list_names(), ["Learn", "Music"]);
+    }
+    #[test]
+    fn sponsor_segments_are_read_for_the_asked_video_only() {
+        let reply = br#"[
+          {"videoID":"other","segments":[{"segment":[1,2],"category":"sponsor"}]},
+          {"videoID":"abc","segments":[
+            {"segment":[10.5,40],"category":"sponsor"},
+            {"segment":[50,45],"category":"sponsor"},
+            {"segment":["x",3]},
+            {"segment":[90,120],"category":"selfpromo"}]}
+        ]"#;
+        assert_eq!(
+            parse_skip_segments(reply, "abc"),
+            [(10.5, 40.), (90., 120.)]
+        );
+        assert!(parse_skip_segments(b"Not Found", "abc").is_empty());
+        assert!(
+            sponsorblock_url("1a2b").starts_with("https://sponsor.ajay.app/api/skipSegments/1a2b?")
+        );
+        assert!(is_plain_video_id("dQw4w9WgXcQ"));
+        assert!(!is_plain_video_id("a/../b") && !is_plain_video_id(""));
+    }
+    #[test]
+    fn frame_file_names_are_safe() {
+        assert_eq!(
+            frame_file_name("Me at the zoo", 75.9),
+            "Me at the zoo 1-15.png"
+        );
+        assert_eq!(frame_file_name("a/b: c\nd", 5.), "a b c d 0-05.png");
+        assert_eq!(frame_file_name("../..", 0.), "DooTube 0-00.png");
+        assert_eq!(frame_file_name("", f64::NAN), "DooTube 0-00.png");
+        assert!(frame_file_name(&"x".repeat(200), 1.).len() < 100);
     }
     #[test]
     fn accent_takes_the_dominant_vivid_hue() {

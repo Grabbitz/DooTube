@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Settings** (DooTube → Settings…, ⌘,): a native window with General, Playback, Appearance, and Beta tabs. New choices: the section to open in (YouTube, Music, or the last one used), checking for updates automatically, the Dock badge, the Up Next countdown (3, 5, or 10 seconds), keeping playback going while the window is hidden, an accent color (Ambient, Teal, Amber, Violet, Rose, Ocean, or Lime), Reduce motion (also on when macOS reduces motion), and hiding Shorts shelves. Existing menu toggles (resume, quality, Focus Mode, Play Up Next automatically, Music in the menu bar) appear there too and stay in step with the menus.
+- **Beta** features, each off until turned on in Settings → Beta:
+  - **SponsorBlock**: skips sponsor and self-promotion segments marked by the SponsorBlock community, each once per video, with a notice. Only the first four hex digits of the video ID's SHA-256 are sent.
+  - **A–B loop**: Controls → Beta → Set Loop Start (⌥⌘[) and Set Loop End (⌥⌘]) repeat that part of the playing video; Clear Loop (⌥⌘\\) stops. Loading another video ends the loop.
+  - **Capture frame** (⌥⌘C): saves the playing video's picture as a PNG in Pictures → DooTube, named after the video and time, and copies it.
+  - **Shortcuts in any app**: ⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, ⌃⌥⌘[ goes back. They control Music when it has a track, otherwise the YouTube video.
+
 ## 0.6.0 — 2026-11-30
 
 ### A livelier, more modern look

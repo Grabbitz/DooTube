@@ -15,6 +15,7 @@ impl AppDelegate {
         if !enabled {
             self.cancel_auto_next();
         }
+        self.refresh_settings();
     }
 
     pub(crate) fn on_video_ended(&self, text: &str) {
@@ -47,7 +48,11 @@ impl AppDelegate {
             return;
         };
         *ivars.auto_next_target.borrow_mut() = Some((target, title));
-        ivars.auto_next_seconds.set(5);
+        ivars.auto_next_seconds.set(
+            settings::choice(settings::AUTO_NEXT_SECONDS)
+                .parse()
+                .unwrap_or(5),
+        );
         self.update_auto_next_notice();
         self.schedule_auto_next_tick();
     }

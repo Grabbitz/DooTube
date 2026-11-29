@@ -25,6 +25,11 @@ impl AppDelegate {
 
     /// Retints the chrome for what is on screen, downloading the source image the first time.
     pub(crate) fn update_accent(&self) {
+        if let Some(color) = settings::accent_preset() {
+            self.ivars().accent_source.borrow_mut().take();
+            self.apply_accent(color);
+            return;
+        }
         let source = self.accent_source();
         *self.ivars().accent_source.borrow_mut() = source.clone();
         let Some(url) = source else {

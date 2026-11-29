@@ -196,7 +196,8 @@ impl AppDelegate {
             bar.set_queue_count(count);
         }
         self.update_lists();
-        let badge = (count > 0).then(|| ns(&count.to_string()));
+        let badge =
+            (count > 0 && settings::flag(settings::DOCK_BADGE)).then(|| ns(&count.to_string()));
         NSApplication::sharedApplication(self.mtm())
             .dockTile()
             .setBadgeLabel(badge.as_deref());
@@ -291,6 +292,13 @@ impl AppDelegate {
             check(mode == Mode::YouTube)
         } else if action == sel!(toggleAutoNext:) {
             check(queue::auto_next_enabled())
+        } else if action == sel!(loopStart:)
+            || action == sel!(loopEnd:)
+            || action == sel!(loopClear:)
+        {
+            settings::flag(settings::LOOP)
+        } else if action == sel!(captureFrame:) {
+            settings::flag(settings::CAPTURE)
         } else if action == sel!(toggleResume:) {
             check(playback::page_prefs().resume)
         } else if action == sel!(toggleFocus:) {

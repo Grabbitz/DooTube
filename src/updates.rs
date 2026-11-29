@@ -16,6 +16,9 @@ fn now_seconds() -> f64 {
 
 impl AppDelegate {
     pub(crate) fn check_for_updates_on_launch(&self) {
+        if !settings::flag(settings::CHECK_UPDATES) {
+            return;
+        }
         let defaults = NSUserDefaults::standardUserDefaults();
         if now_seconds() - defaults.doubleForKey(&ns(LAST_CHECK_KEY)) >= CHECK_INTERVAL_SECONDS {
             self.check_for_updates(false);

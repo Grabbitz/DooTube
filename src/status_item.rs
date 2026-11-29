@@ -15,6 +15,7 @@ impl AppDelegate {
         NSUserDefaults::standardUserDefaults()
             .setBool_forKey(!music_menu_bar_enabled(), ns_string!("ShowMusicInMenuBar"));
         self.update_music_status_item();
+        self.refresh_settings();
     }
 
     pub(crate) fn update_music_status_item(&self) {

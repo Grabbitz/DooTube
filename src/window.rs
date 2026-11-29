@@ -325,7 +325,7 @@ impl AppDelegate {
             .pop()
             .unwrap_or_else(|| args.join(" "));
         if initial.trim().is_empty() || !self.navigate(&initial) {
-            self.switch_mode(Mode::YouTube);
+            self.switch_mode(self.start_mode());
         }
     }
 
@@ -581,6 +581,8 @@ impl AppDelegate {
                 )),
                 Some(mine("Check for Updates…", sel!(checkForUpdates:), "")),
                 None,
+                Some(mine("Settings…", sel!(showSettings:), ",")),
+                None,
                 Some(mine("Sign In to YouTube…", sel!(signIn:), "")),
                 Some(mine("Sign Out of YouTube", sel!(signOut:), "")),
                 None,
@@ -624,6 +626,7 @@ impl AppDelegate {
             ],
         );
         let control_command = NSEventModifierFlags::Control | NSEventModifierFlags::Command;
+        let option_command_early = NSEventModifierFlags::Option | NSEventModifierFlags::Command;
         ui::add_menu(
             mtm,
             &main,
@@ -706,6 +709,34 @@ impl AppDelegate {
                         .collect(),
                 )),
                 None,
+                Some(
+                    ui::submenu(
+                        mtm,
+                        "Beta",
+                        vec![
+                            Some(with_mods(
+                                mine("Set Loop Start", sel!(loopStart:), "["),
+                                option_command_early,
+                            )),
+                            Some(with_mods(
+                                mine("Set Loop End", sel!(loopEnd:), "]"),
+                                option_command_early,
+                            )),
+                            Some(with_mods(
+                                mine("Clear Loop", sel!(loopClear:), "\\"),
+                                option_command_early,
+                            )),
+                            None,
+                            Some(with_mods(
+                                mine("Capture Frame", sel!(captureFrame:), "c"),
+                                option_command_early,
+                            )),
+                            None,
+                            Some(mine("Beta Settings…", sel!(showSettings:), "")),
+                        ],
+                    )
+                    .0,
+                ),
                 Some(tagged_submenu(
                     "Sleep Timer",
                     sel!(setSleepTimer:),

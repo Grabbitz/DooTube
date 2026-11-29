@@ -14,6 +14,20 @@ use objc2_quartz_core::{
 use std::ptr::NonNull;
 
 use crate::ui::ns;
+use std::cell::Cell;
+
+thread_local! {
+    /// Settings → Reduce motion, or macOS's own Reduce motion: no springs, flights, or pulses.
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_reduced(reduced: bool) {
+    REDUCED.with(|cell| cell.set(reduced));
+}
+
+fn reduced() -> bool {
+    REDUCED.with(Cell::get)
+}
 
 fn layer(view: &NSView) -> Option<Retained<CALayer>> {
     view.setWantsLayer(true);
@@ -53,6 +67,10 @@ pub fn spring_in(view: &NSView, dx: f64, dy: f64) {
     let Some(layer) = layer(view) else {
         return;
     };
+    if reduced() {
+        fade(&layer, 0., 1., 0.15);
+        return;
+    }
     if dx != 0. {
         spring(&layer, "transform.translation.x", dx, 0., 0.);
     }
@@ -71,6 +89,9 @@ pub fn fade_in(view: &NSView, duration: f64) {
 
 /// A short hop, as a count or button does when something lands in it.
 pub fn bounce(view: &NSView) {
+    if reduced() {
+        return;
+    }
     if let Some(layer) = layer(view) {
         // Layer-backed views have a bottom-left origin, so up is positive.
         spring(&layer, "transform.translation.y", 7., 0., 0.);
@@ -118,6 +139,10 @@ pub fn animate(
 /// Shrinks `view`, laid out at `from`, onto `to` (both in its superview's coordinates) while it
 /// fades, then runs `done`. Animates the layer transform only, so nothing relayouts mid-flight.
 pub fn fly(view: &NSView, from: NSRect, to: NSRect, duration: f64, done: impl Fn() + 'static) {
+    if reduced() {
+        done();
+        return;
+    }
     view.setFrame(from);
     let Some(layer) = layer(view) else {
         done();
@@ -164,6 +189,9 @@ pub fn fly(view: &NSView, from: NSRect, to: NSRect, duration: f64, done: impl Fn
 
 /// Breathes a view's opacity between `low` and 1, forever, until [`stop`].
 pub fn breathe(view: &NSView, low: f64) {
+    if reduced() {
+        return;
+    }
     let Some(layer) = layer(view) else {
         return;
     };
@@ -183,6 +211,9 @@ pub fn breathe(view: &NSView, low: f64) {
 
 /// Bobs a view's height between `low` and full, every `period` seconds, until [`stop`].
 pub fn pulse_height(view: &NSView, low: f64, period: f64) {
+    if reduced() {
+        return;
+    }
     let Some(layer) = layer(view) else {
         return;
     };
