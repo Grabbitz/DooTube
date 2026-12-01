@@ -41,25 +41,17 @@ pub(crate) struct Setting {
     pub kind: Kind,
 }
 
-const ACCENTS: [(&str, &str); 7] = [
+const ACCENTS: [(&str, &str); 2] = [
     ("Ambient (from what's playing)", "ambient"),
     ("Teal", "teal"),
-    ("Amber", "amber"),
-    ("Violet", "violet"),
-    ("Rose", "rose"),
-    ("Ocean", "ocean"),
-    ("Lime", "lime"),
 ];
 
 /// A fixed accent color, or `None` for the ambient one.
+/// A stored color from the old list (amber, violet, rose, ocean, lime) is unknown, so
+/// [`choice`] returns Ambient.
 pub(crate) fn accent_preset() -> Option<Rgb> {
     match choice(ACCENT) {
         "teal" => Some(cinema_bar::TEAL),
-        "amber" => Some((0.961, 0.722, 0.294)),
-        "violet" => Some((0.659, 0.533, 1.)),
-        "rose" => Some((1., 0.42, 0.58)),
-        "ocean" => Some((0.302, 0.62, 1.)),
-        "lime" => Some((0.62, 0.902, 0.29)),
         _ => None,
     }
 }
