@@ -1,6 +1,6 @@
 # DooTube — resume checkpoint
 
-Updated 2026-12-02 (0.7.1). Earlier checkpoints (including the Cinema UI of 0.3.0) are in Git history.
+Updated 2026-12-02 (0.8.0). Earlier checkpoints (including the Cinema UI of 0.3.0) are in Git history.
 
 ## Confirmed direction
 
@@ -10,6 +10,7 @@ Updated 2026-12-02 (0.7.1). Earlier checkpoints (including the Cinema UI of 0.3.
 
 ## Where things are
 
+- **0.8.0** (2026-12-02) updates the icon and toolbar, adds toolbar options to Appearance, and adds Music Pins and Continue Listening. [Release page](https://github.com/Grabbitz/DooTube/releases/tag/v0.8.0)
 - **0.7.1** (2026-12-02) adds Undo for Up Next removals and fixes frame capture filename collisions, clearing A–B loops, and global shortcut routing. [Release page](https://github.com/Grabbitz/DooTube/releases/tag/v0.7.1)
 - 0.7.0 added Settings (⌘,; `src/settings.rs` holds every key, its default, and how it applies) and four Beta features, off by default (`src/beta.rs`): SponsorBlock skipping via a hash-prefix request, an A–B loop, frame capture to `~/Pictures/DooTube`, and ⌃⌥⌘ P/]/[ shortcuts that work in any app (Carbon hot keys; ⌃⌥Space was avoided because macOS uses it to switch input sources). Seen working: the Settings window's General and Beta panes, and SponsorBlock's live reply shape. Not seen: any Beta feature with a playing video, the other Settings panes, or each setting's effect.
 - 0.6.0 added resume for every video (page `localStorage`, last 300), Focus Mode, a default video quality (YouTube's internal `setPlaybackQualityRange`), a sleep timer, a borderless Mini Player that keeps Music playing while the window is away, several Up Next lists with JSON import/export, links from other apps (Services, `open -a`, `dootube:`), and a daily GitHub update check. Look and feel: a new icon, an accent color taken from the playing thumbnail or artwork, a save flight into Up Next, a springing Up Next panel with watch progress and hover actions, a ⌘K command palette, a sliding section switch, Music equalizer bars, iconed notices, haptics, and a breathing loading logo. Motion helpers live in `src/motion.rs`.
@@ -22,6 +23,8 @@ Updated 2026-12-02 (0.7.1). Earlier checkpoints (including the Cinema UI of 0.3.
 - CI (GitHub Actions, macOS): format, Clippy, and tests on every push and pull request.
 
 ## Verification status
+
+- **0.8.0:** Local AppKit checks covered the toolbar at 820 and 1,180 points, instant Appearance changes, and Music Pins and Continue Listening across relaunches with fixture pages. A live YouTube Music page supplied the track ID. Live playback after restoring the track was not verified.
 
 Current combined tree: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (21 passed), and `./scripts/build-app.sh` passed (exit 0). The Music menu-bar item was seen running with a Music track, and its View toggle was checked and unchecked. In the debug app, a manually clicked Up Next row opened paused at 0:00. After manually starting the first of two short queued videos, the native five-second countdown appeared and the next video opened playing with YouTube Autoplay both on and off. With Autoplay on and the second entry saved at 20 seconds, its seek position was observed at 28 seconds and the player offered Pause; with Autoplay off, it advanced from 3 to 19 seconds with Pause shown. A temporary probe forced the SPA app-element lookup to fail: the normal load-request fallback opened the next entry paused; the probe was removed before the final build. These observations cover those two videos and do not establish behavior for every link, ad, or provider change. The original state file was restored byte-identically, the initially unset auto-next preference was removed, and YouTube Autoplay was restored on.
 

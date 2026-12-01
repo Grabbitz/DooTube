@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 — 2026-12-02
+
+- A new two-tone Play icon and a quieter toolbar give search more room, including in narrow windows.
+- **Appearance** lets you pick Comfortable or Compact toolbar spacing and show or hide the Home logo, Back and Forward, Save and Picture in Picture, and the Up Next count. Changes apply immediately.
+- **Music Pins** saves shortcuts to YouTube Music albums and playlists. Press ⌘D on a collection page to pin or unpin it, then find it by name in ⌘K.
+- **Continue Listening** remembers the last YouTube Music track you played. Open it from the Mini Player, View, or ⌘K. If the track is still loaded, DooTube returns to it at its current position.
+
 ## 0.7.1 — 2026-12-02
 
 - Click **Undo** after removing a video from Up Next to restore its place and watch progress. After the notice closes, **Up Next → Undo Last Removal** works until the next list edit or switch.
