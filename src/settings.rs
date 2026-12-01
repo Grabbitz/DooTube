@@ -20,6 +20,11 @@ pub(crate) const AUTO_NEXT: &str = "PlayUpNextAutomatically";
 pub(crate) const AUTO_NEXT_SECONDS: &str = "AutoNextSeconds";
 pub(crate) const BACKGROUND: &str = "KeepPlayingInBackground";
 pub(crate) const ACCENT: &str = "Accent";
+const TOOLBAR_SPACING: &str = "ToolbarSpacing";
+const TOOLBAR_HOME: &str = "ToolbarShowHome";
+const TOOLBAR_NAVIGATION: &str = "ToolbarShowNavigation";
+const TOOLBAR_VIDEO_ACTIONS: &str = "ToolbarShowVideoActions";
+const TOOLBAR_QUEUE_COUNT: &str = "ToolbarShowQueueCount";
 pub(crate) const REDUCE_MOTION: &str = "ReduceMotion";
 pub(crate) const HIDE_SHORTS: &str = "HideShorts";
 pub(crate) const FOCUS: &str = "FocusMode";
@@ -134,6 +139,36 @@ const APPEARANCE: &[Setting] = &[
         title: "Accent color",
         detail: "Ambient takes the color of the video's thumbnail or the track's artwork.",
         kind: Kind::Choice(&ACCENTS),
+    },
+    Setting {
+        key: TOOLBAR_SPACING,
+        title: "Toolbar spacing",
+        detail: "",
+        kind: Kind::Choice(&[("Comfortable", "comfortable"), ("Compact", "compact")]),
+    },
+    Setting {
+        key: TOOLBAR_HOME,
+        title: "Show the Home logo",
+        detail: "",
+        kind: Kind::Toggle(true),
+    },
+    Setting {
+        key: TOOLBAR_NAVIGATION,
+        title: "Show Back and Forward buttons",
+        detail: "",
+        kind: Kind::Toggle(true),
+    },
+    Setting {
+        key: TOOLBAR_VIDEO_ACTIONS,
+        title: "Show Save and Picture in Picture buttons",
+        detail: "",
+        kind: Kind::Toggle(true),
+    },
+    Setting {
+        key: TOOLBAR_QUEUE_COUNT,
+        title: "Show the Up Next count in the toolbar",
+        detail: "",
+        kind: Kind::Toggle(true),
     },
     Setting {
         key: REDUCE_MOTION,
@@ -434,10 +469,27 @@ impl AppDelegate {
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
             ACCENT => self.update_accent(),
+            TOOLBAR_SPACING
+            | TOOLBAR_HOME
+            | TOOLBAR_NAVIGATION
+            | TOOLBAR_VIDEO_ACTIONS
+            | TOOLBAR_QUEUE_COUNT => self.apply_toolbar_appearance(),
             REDUCE_MOTION => self.apply_reduced_motion(),
             GLOBAL_KEYS => self.update_global_shortcuts(),
             AUTO_NEXT if !flag(AUTO_NEXT) => self.cancel_auto_next(),
             _ => {}
+        }
+    }
+
+    pub(crate) fn apply_toolbar_appearance(&self) {
+        if let Some(bar) = self.ivars().bar.get() {
+            bar.set_compact(choice(TOOLBAR_SPACING) == "compact");
+            bar.set_visible_controls(
+                flag(TOOLBAR_HOME),
+                flag(TOOLBAR_NAVIGATION),
+                flag(TOOLBAR_VIDEO_ACTIONS),
+                flag(TOOLBAR_QUEUE_COUNT),
+            );
         }
     }
 

@@ -1,38 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="tile" x1="180" y1="120" x2="844" y2="924" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#15363A"/>
-      <stop offset=".55" stop-color="#0A1D20"/>
-      <stop offset="1" stop-color="#050E10"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="520" cy="540" r="330" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2FE0C8" stop-opacity=".42"/>
-      <stop offset=".55" stop-color="#2FE0C8" stop-opacity=".1"/>
-      <stop offset="1" stop-color="#2FE0C8" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="play" x1="420" y1="330" x2="640" y2="720" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#B8FFF4"/>
-      <stop offset=".45" stop-color="#5BEBD8"/>
-      <stop offset="1" stop-color="#14B8A6"/>
-    </linearGradient>
-    <radialGradient id="dot" cx="712" cy="306" r="60" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFE29A"/>
-      <stop offset="1" stop-color="#F5A524"/>
-    </radialGradient>
-    <linearGradient id="edge" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFFFFF" stop-opacity=".22"/>
-      <stop offset=".4" stop-color="#FFFFFF" stop-opacity=".04"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity=".08"/>
-    </linearGradient>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="22"/>
-    </filter>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#glow)"/>
-  <!-- Soft bloom under the glyph, then the rounded play mark itself. -->
-  <path d="M418 352 L708 528 L418 704 Z" fill="#2FE0C8" opacity=".55" stroke="#2FE0C8" stroke-width="80" stroke-linejoin="round" filter="url(#soft)"/>
-  <path d="M418 352 L708 528 L418 704 Z" fill="url(#play)" stroke="url(#play)" stroke-width="80" stroke-linejoin="round"/>
-  <circle cx="712" cy="306" r="44" fill="url(#dot)"/>
-  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#edge)" stroke-width="3"/>
+  <rect x="100" y="100" width="824" height="824" rx="192" fill="#1A2826"/>
+  <rect x="104" y="104" width="816" height="816" rx="188" fill="none" stroke="#344744" stroke-width="8"/>
+  <path d="M346 312Q346 282 372 297L429 330V694L372 727Q346 742 346 712Z" fill="#62BDA9"/>
+  <path d="M481 360L717 496Q745 512 717 528L481 664Z" fill="#A4E9D6"/>
 </svg>

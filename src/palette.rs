@@ -1,4 +1,4 @@
-//! ⌘K: one box that finds any menu command, saved video, or list, and runs it.
+//! ⌘K: one box for commands, Music Pins, and saved videos and lists.
 
 use super::*;
 use objc2_app_kit::{NSFontWeightMedium, NSStackViewGravity};
@@ -145,7 +145,7 @@ impl AppDelegate {
         field.setFont(Some(&NSFont::systemFontOfSize_weight(19., unsafe {
             NSFontWeightMedium
         })));
-        field.setPlaceholderString(Some(ns_string!("Search commands, saved videos, and lists")));
+        field.setPlaceholderString(Some(ns_string!("Search commands, pins, and saved videos")));
         field.setTranslatesAutoresizingMaskIntoConstraints(false);
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
         let rule = NSBox::new(mtm);
@@ -267,6 +267,18 @@ impl AppDelegate {
         self.hide_suggestions();
         // Gathered before the palette takes focus, so commands validate against the page.
         let mut entries = Vec::new();
+        if let Ok(pins) = music_pins::saved() {
+            for pin in pins.into_iter().rev() {
+                if let Some(url) = pin.open_url() {
+                    entries.push(Entry {
+                        title: pin.title,
+                        detail: "Music Pins".to_owned(),
+                        symbol: "pin.fill",
+                        action: Action::Open(url),
+                    });
+                }
+            }
+        }
         self.with_state(|state| {
             let open = state.list_title().to_owned();
             let lists = std::iter::once((open.clone(), &state.up_next)).chain(
@@ -340,7 +352,7 @@ impl AppDelegate {
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
-                // Nothing typed yet: saved videos, then the menus in their own order.
+                // Nothing typed yet: pins, saved videos, then the menus in their own order.
                 if query.trim().is_empty() {
                     return Some((0, index));
                 }
@@ -349,7 +361,7 @@ impl AppDelegate {
                     .map(|score| (score, index))
             })
             .collect();
-        // Stable, so ties keep their order: saved videos first, then menus top to bottom.
+        // Stable, so ties keep their order.
         scored.sort_by_key(|(score, _)| -score);
         let shown: Vec<usize> = scored
             .into_iter()

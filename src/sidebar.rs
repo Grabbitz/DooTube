@@ -309,7 +309,17 @@ impl AppDelegate {
             check(item.tag() == self.ivars().sleep_choice.get())
         } else if action == sel!(toggleMiniPlayer:) {
             check(self.mini_player_visible());
-            self.mini_player_visible() || !self.ivars().track.borrow().title.is_empty()
+            self.mini_player_visible()
+                || !self.ivars().track.borrow().title.is_empty()
+                || self.last_music_track().borrow().is_some()
+        } else if action == sel!(continueListening:) {
+            let saved = self.last_music_track().borrow();
+            if let Some(track) = saved.as_ref() {
+                item.setTitle(&ns(&format!("Continue Listening · {}", track.title)));
+            } else {
+                item.setTitle(ns_string!("Continue Listening"));
+            }
+            saved.is_some()
         } else if action == sel!(checkForUpdates:) {
             item.setTitle(&ns(&self.update_menu_title()));
             true
@@ -357,6 +367,8 @@ impl AppDelegate {
             !editing && !self.ivars().track.borrow().title.is_empty()
         } else if action == sel!(saveCurrentVideo:) {
             self.save_state_for_current() == Some(false)
+        } else if action == sel!(toggleMusicPin:) {
+            self.validate_music_pin(item)
         } else if action == sel!(openSaved:) || action == sel!(removeSaved:) {
             self.target_saved_index(sender).is_some()
         } else if action == sel!(undoRemoval:) {

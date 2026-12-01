@@ -5,15 +5,21 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSModalResponseOK, NSOpenPanel, NSSavePanel,
 };
 
-/// Asks for a list name; `None` when cancelled.
-fn ask_name(mtm: MainThreadMarker, message: &str, initial: &str, button: &str) -> Option<String> {
+/// Prompts for a name. Returns `None` when cancelled.
+pub(crate) fn ask_name(
+    mtm: MainThreadMarker,
+    message: &str,
+    initial: &str,
+    button: &str,
+    placeholder: &str,
+) -> Option<String> {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&ns(message));
     alert.addButtonWithTitle(&ns(button));
     alert.addButtonWithTitle(ns_string!("Cancel"));
     let field = NSTextField::textFieldWithString(&ns(initial), mtm);
     field.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(260., 24.)));
-    field.setPlaceholderString(Some(ns_string!("List name")));
+    field.setPlaceholderString(Some(&ns(placeholder)));
     alert.setAccessoryView(Some(&field));
     alert.window().setInitialFirstResponder(Some(&field));
     (alert.runModal() == NSAlertFirstButtonReturn).then(|| field.stringValue().to_string())
@@ -80,7 +86,7 @@ impl AppDelegate {
     }
 
     pub(crate) fn new_list(&self) {
-        let Some(name) = ask_name(self.mtm(), "New List", "", "Create") else {
+        let Some(name) = ask_name(self.mtm(), "New List", "", "Create", "List name") else {
             return;
         };
         if self
@@ -98,7 +104,8 @@ impl AppDelegate {
         let Some(current) = self.with_state(|state| state.list_title().to_owned()) else {
             return;
         };
-        let Some(name) = ask_name(self.mtm(), "Rename List", &current, "Rename") else {
+        let Some(name) = ask_name(self.mtm(), "Rename List", &current, "Rename", "List name")
+        else {
             return;
         };
         if name.trim() == current {

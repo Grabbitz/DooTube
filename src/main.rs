@@ -9,6 +9,8 @@ mod lifecycle;
 mod lists;
 mod mini_player;
 mod motion;
+mod music_pins;
+mod music_resume;
 mod navigation;
 mod notices;
 mod page_state;
@@ -192,6 +194,7 @@ struct AppIvars {
     account_photo: RefCell<Option<Retained<NSImage>>>,
     /// YouTube Music's player-bar track; an empty title means nothing is loaded.
     track: RefCell<web::Track>,
+    last_music_track: OnceCell<RefCell<Option<music_resume::LastMusicTrack>>>,
     /// Downloaded artwork for `track`, with the URL it came from.
     artwork: RefCell<Option<(String, Retained<NSImage>)>>,
     now_playing: OnceCell<ui::NowPlayingCard>,
@@ -891,6 +894,10 @@ define_class!(
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             self.validate(item)
         }
+        #[unsafe(method(toggleMusicPin:))]
+        fn action_toggle_music_pin(&self, _sender: Option<&AnyObject>) {
+            self.toggle_music_pin();
+        }
         #[unsafe(method(searchSubmitted:))]
         fn action_search(&self, sender: &NSControl) {
             let text = sender.stringValue().to_string();
@@ -926,6 +933,10 @@ define_class!(
         #[unsafe(method(resumeMusic:))]
         fn action_resume_music(&self, _sender: Option<&AnyObject>) {
             self.switch_mode(Mode::Music);
+        }
+        #[unsafe(method(continueListening:))]
+        fn action_continue_listening(&self, _sender: Option<&AnyObject>) {
+            self.continue_listening();
         }
         #[unsafe(method(toggleMusicMenuBar:))]
         fn action_toggle_music_menu_bar(&self, _sender: Option<&AnyObject>) {
@@ -1270,6 +1281,7 @@ impl AppDelegate {
             account_identity: RefCell::new(None),
             account_photo: RefCell::new(None),
             track: RefCell::new(web::Track::default()),
+            last_music_track: OnceCell::new(),
             artwork: RefCell::new(None),
             now_playing: OnceCell::new(),
             music_status_item: RefCell::new(None),

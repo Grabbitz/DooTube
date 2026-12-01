@@ -110,8 +110,8 @@ impl Mode {
 
     pub fn search_placeholder(self) -> &'static str {
         match self {
-            Mode::YouTube => "Search or paste a YouTube link",
-            Mode::Music => "Search songs, albums, artists",
+            Mode::YouTube => "Search or paste a link",
+            Mode::Music => "Search Music",
         }
     }
 
@@ -268,6 +268,8 @@ pub enum PageMessage {
 /// What YouTube Music's player bar is on, from the page's Media Session metadata.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Track {
+    #[serde(default, rename = "videoId")]
+    pub video_id: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -982,13 +984,14 @@ mod tests {
                 if url.ends_with("v=a") && seconds == 61.5 && duration == 600.
         ));
         let PageMessage::NowPlaying(track) = parse(
-            r#"{"type":"nowplaying","title":"Song","artist":"Artist","artwork":"https://lh3.googleusercontent.com/a=w544","playing":true}"#,
+            r#"{"type":"nowplaying","title":"Song","artist":"Artist","artwork":"https://lh3.googleusercontent.com/a=w544","playing":true,"videoId":"abcde123456"}"#,
         ) else {
             panic!("nowplaying payload");
         };
         assert_eq!(
             track,
             Track {
+                video_id: "abcde123456".into(),
                 title: "Song".into(),
                 artist: "Artist".into(),
                 artwork: "https://lh3.googleusercontent.com/a=w544".into(),

@@ -33,13 +33,26 @@
   const report = () => {
     const meta = navigator.mediaSession && navigator.mediaSession.metadata;
     const media = document.querySelector("ytmusic-player video, video");
+    const playing = !!media && !media.paused && !media.ended;
+    const player = meta?.title && media?.closest("#movie_player, .html5-video-player");
+    let videoId = "";
+    if (player && !player.matches(".ad-showing, .ad-interrupting")) {
+      try {
+        videoId = player.getVideoData?.()?.video_id || "";
+        if (!videoId) {
+          const url = player.getVideoUrl?.();
+          if (url) videoId = new URL(url, location.href).searchParams.get("v") || "";
+        }
+      } catch (_) {}
+    }
     const artwork = meta && meta.artwork && meta.artwork.length ? meta.artwork[meta.artwork.length - 1].src : "";
     const state = {
       type: "nowplaying",
       title: (meta && meta.title) || "",
       artist: (meta && meta.artist) || "",
       artwork,
-      playing: !!media && !media.paused && !media.ended,
+      playing,
+      videoId,
     };
     const key = JSON.stringify(state);
     if (key !== last) {

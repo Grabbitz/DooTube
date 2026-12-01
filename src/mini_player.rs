@@ -7,7 +7,7 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSControlSize, NSFloatingWindowLevel,
+    NSAccessibility, NSAnimatablePropertyContainer, NSControlSize, NSFloatingWindowLevel,
     NSImageSymbolConfiguration, NSPanel, NSSlider, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
 };
@@ -73,7 +73,9 @@ pub(crate) struct MiniPlayer {
     artist: Retained<NSTextField>,
     info: Retained<NSStackView>,
     controls: Retained<NSStackView>,
+    previous: Retained<NSButton>,
     play_pause: Retained<NSButton>,
+    next: Retained<NSButton>,
     close: Retained<NSButton>,
     slider: Retained<NSSlider>,
     /// The artwork image last drawn, so play/pause updates don't redraw it.
@@ -327,7 +329,9 @@ impl AppDelegate {
                 artist,
                 info,
                 controls,
+                previous,
                 play_pause,
+                next,
                 close,
                 slider,
                 artwork_token: Cell::new(usize::MAX),
@@ -364,43 +368,91 @@ impl AppDelegate {
             );
             return;
         }
-        if self.ivars().track.borrow().title.is_empty() {
+        if self.ivars().track.borrow().title.is_empty()
+            && self.last_music_track().borrow().is_none()
+        {
             self.show_notice("Play something in YouTube Music to use the Mini Player.");
             return;
         }
-        self.update_mini_player();
         let mini = self.mini_player();
+        self.update_mini_player();
         mini.panel.orderFront(None);
         motion::spring_in(&mini.host, 0., -14.);
     }
 
-    /// Shows the current track, or closes the Mini Player when Music has none.
+    /// Shows the current track or offers to open the last track from a previous session.
     pub(crate) fn update_mini_player(&self) {
         let ivars = self.ivars();
         let Some(mini) = ivars.mini_player.get() else {
             return;
         };
         let track = ivars.track.borrow();
-        if track.title.is_empty() {
-            drop(track);
-            if mini.panel.isVisible() {
-                mini.panel.close();
-            }
-            return;
-        }
-        mini.title.setStringValue(&ns(&track.title));
-        mini.artist.setStringValue(&ns(&track.artist));
-        mini.artist.setHidden(track.artist.is_empty());
-        let (name, description) = if track.playing {
-            ("pause.fill", "Pause")
+        let saved = track
+            .title
+            .is_empty()
+            .then(|| self.last_music_track().borrow());
+        let resuming = track.title.is_empty();
+        let (title, artist, name, description) = if let Some(saved) = saved.as_ref() {
+            let Some(last) = saved.as_ref() else {
+                if mini.panel.isVisible() {
+                    mini.panel.close();
+                }
+                return;
+            };
+            let detail = if last.artist.is_empty() {
+                ns_string!("Continue Listening").retain()
+            } else {
+                ns(&format!("Continue Listening · {}", last.artist))
+            };
+            (
+                last.title.as_str(),
+                detail,
+                "play.fill",
+                "Continue Listening",
+            )
         } else {
-            ("play.fill", "Play")
+            let (name, description) = if track.playing {
+                ("pause.fill", "Pause")
+            } else {
+                ("play.fill", "Play")
+            };
+            (track.title.as_str(), ns(&track.artist), name, description)
         };
+        mini.title.setStringValue(&ns(title));
+        mini.artist.setStringValue(&artist);
+        mini.artist.setHidden(artist.length() == 0);
+        if mini.slider.isHidden() != resuming {
+            mini.previous.setHidden(resuming);
+            mini.next.setHidden(resuming);
+            mini.slider.setHidden(resuming);
+            unsafe {
+                mini.play_pause.setAction(Some(if resuming {
+                    sel!(continueListening:)
+                } else {
+                    sel!(musicPlayPause:)
+                }));
+                mini.art.setAction(Some(if resuming {
+                    sel!(continueListening:)
+                } else {
+                    sel!(showMusicFromMenuBar:)
+                }));
+            }
+            let label = if resuming {
+                ns_string!("Continue Listening")
+            } else {
+                ns_string!("Show YouTube Music")
+            };
+            mini.art.setToolTip(Some(label));
+            mini.art.setAccessibilityLabel(Some(label));
+        }
         mini.play_pause
             .setImage(ui::symbol(name, description).as_deref());
         mini.play_pause.setToolTip(Some(&ns(description)));
         let artwork = ivars.artwork.borrow();
-        let image = artwork.as_ref().map(|(_, image)| image.clone());
+        let image = artwork
+            .as_ref()
+            .filter(|_| !resuming)
+            .map(|(_, image)| image.clone());
         let token = image
             .as_deref()
             .map_or(0, |image| image as *const NSImage as usize);
@@ -457,7 +509,8 @@ impl AppDelegate {
             return;
         };
         // Not while the knob is held, or the bar would pull it back.
-        if !mini.panel.isVisible() || NSEvent::pressedMouseButtons() != 0 {
+        if !mini.panel.isVisible() || mini.slider.isHidden() || NSEvent::pressedMouseButtons() != 0
+        {
             return;
         }
         if duration.is_finite() && duration > 0. {

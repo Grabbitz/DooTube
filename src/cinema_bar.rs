@@ -1,13 +1,10 @@
-// Hallmark · component: toolbar · genre: modern-minimal · theme: project tokens (teal + amber)
-// states: default · hover · focus (search) · active (AppKit) · disabled · selected
-// pre-emit critique: P4 H4 E4 S4 R5 V4
 use objc2::{AllocAnyThread, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent,
-    NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageScaling,
-    NSImageSymbolConfiguration, NSLayoutConstraintOrientation, NSResponder, NSSearchField,
-    NSShadow, NSStackView, NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling,
+    NSImageSymbolConfiguration, NSLayoutConstraint, NSLayoutConstraintOrientation, NSResponder,
+    NSSearchField, NSStackView, NSTextAlignment, NSTextField, NSTrackingArea,
+    NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
@@ -17,7 +14,7 @@ use crate::{
     web::Mode,
 };
 
-// The page keeps YouTube's own dark gray; the chrome adds the app icon's teal and amber.
+// Match YouTube's dark gray so the native row blends into the page.
 pub fn background_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.059, 0.059, 0.059, 1.)
 }
@@ -27,22 +24,17 @@ pub fn raised_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.086, 0.098, 0.102, 1.)
 }
 
-/// Amber from the app icon: saved videos and the Up Next count.
+/// Amber for saved videos and the Up Next count.
 pub fn warm_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.949, 0.722, 0.294, 1.)
 }
 
-/// One-point edge of capsules and floating surfaces.
+/// One-point edge of controls and floating surfaces.
 pub fn hairline_color() -> Retained<NSColor> {
     NSColor::colorWithWhite_alpha(1., 0.1)
 }
 
-/// Resting fill of capsule controls over the page color.
-pub fn glass_color() -> Retained<NSColor> {
-    NSColor::colorWithWhite_alpha(1., 0.07)
-}
-
-/// Teal from the app icon, brightened for dark backgrounds.
+/// The default accent for dark backgrounds.
 pub const TEAL: (f64, f64, f64) = (0.271, 0.878, 0.796);
 
 thread_local! {
@@ -54,21 +46,18 @@ pub fn accent() -> (f64, f64, f64) {
     ACCENT.with(Cell::get)
 }
 
-/// The accent at `alpha`: capsule edges, their glow, and the selected section's fill.
+/// The accent at `alpha` for selection, focus, and playback.
 pub fn accent_alpha(alpha: f64) -> Retained<NSColor> {
     crate::motion::color(accent(), alpha)
 }
 
-/// Lit glass: a thin accent edge that bleeds a soft glow of the same color.
-fn glow(view: &NSBox, edge: f64, halo: f64) {
-    view.setBorderWidth(1.);
-    view.setBorderColor(&accent_alpha(edge));
-    let shadow = NSShadow::new();
-    shadow.setShadowColor(Some(&accent_alpha(halo)));
-    shadow.setShadowBlurRadius(9.);
-    shadow.setShadowOffset(NSSize::new(0., 0.));
-    view.setWantsLayer(true);
-    view.setShadow(Some(&shadow));
+fn search_border(view: &NSBox, focused: bool) {
+    let color = if focused {
+        accent_alpha(0.85)
+    } else {
+        hairline_color()
+    };
+    view.setBorderColor(&color);
 }
 
 /// Resting tint of toolbar glyphs: brighter than secondary text, quieter than a title.
@@ -92,18 +81,23 @@ pub struct CinemaBar {
     pub queue: Retained<NSButton>,
     pub account: Retained<NSButton>,
     pub search: Retained<NSSearchField>,
-    /// The capsule around `search`; the suggestions list hangs under it.
+    /// The surface around `search`; the suggestions list hangs under it.
     pub search_frame: Retained<NSBox>,
+    left: Retained<NSStackView>,
+    right: Retained<NSStackView>,
+    search_margins: [Retained<NSLayoutConstraint>; 2],
+    home_pill: Retained<NSBox>,
+    nav: Retained<NSStackView>,
+    save_pill: Retained<NSBox>,
+    pip_pill: Retained<NSBox>,
     count: Retained<NSTextField>,
+    show_count: Cell<bool>,
     youtube_pill: Retained<NSBox>,
     music_pill: Retained<NSBox>,
-    /// The lit pill that slides behind the selected section.
+    /// The highlight that slides behind the selected section.
     indicator: Retained<NSBox>,
     indicator_constraints: RefCell<Vec<Retained<objc2_app_kit::NSLayoutConstraint>>>,
-    switch: Retained<NSBox>,
-    /// Capsules whose edge and glow take the accent.
-    islands: Vec<Retained<NSBox>>,
-    glyph: Retained<objc2_app_kit::NSImageView>,
+    switch: Retained<NSView>,
     /// Bars beside Music that dance while it plays.
     equalizer: Retained<NSStackView>,
     bars: Vec<Retained<NSBox>>,
@@ -111,17 +105,11 @@ pub struct CinemaBar {
 
 /// Height of the bar, which shares its row with the window's traffic lights.
 pub const HEIGHT: f64 = 52.;
-/// Strength of a capsule's accent edge and of the glow around it, at rest.
-const EDGE: f64 = 0.3;
-const HALO: f64 = 0.45;
-/// Height of every capsule in the bar, and of the pills inside them.
-const ISLAND_HEIGHT: f64 = 36.;
-const PILL_HEIGHT: f64 = 30.;
+const CONTROL_HEIGHT: f64 = 34.;
+const CONTROL_RADIUS: f64 = 8.;
 
 impl CinemaBar {
-    /// One row of equal-height capsules: the app mark, Back/Forward, and the YouTube/Music switch
-    /// on the left; search centered; video and queue actions and the account on the right.
-    /// Clear, so the page color shows through.
+    /// Navigation and section switch on the left, search in the middle, video actions on the right.
     pub fn new(mtm: MainThreadMarker) -> Self {
         let root = NSBox::new(mtm);
         root.setBoxType(NSBoxType::Custom);
@@ -134,15 +122,17 @@ impl CinemaBar {
         // The app's own icon is the brand mark and the way home.
         let home = icon_button(mtm, "play.fill", "Home");
         if let Some(icon) = NSApplication::sharedApplication(mtm).applicationIconImage() {
-            home.setImage(Some(&ui::rounded_image(&icon, 36., 0.)));
+            home.setImage(Some(&ui::rounded_image(&icon, 32., 0.)));
             home.setImageScaling(NSImageScaling::ScaleNone);
         }
 
         let back = icon_button(mtm, "chevron.left", "Back");
         let forward = icon_button(mtm, "chevron.right", "Forward");
-        let nav = island(mtm, &[&hover_pill(mtm, &back), &hover_pill(mtm, &forward)]);
+        let nav = horizontal(mtm, 2.);
+        nav.addArrangedSubview(&hover_pill(mtm, &back));
+        nav.addArrangedSubview(&hover_pill(mtm, &forward));
 
-        // Segmented switch: a lighter pill sits behind the current section.
+        // A shared highlight sits behind the current section.
         let youtube = mode_button(mtm, "YouTube");
         let music = mode_button(mtm, "Music");
         let youtube_pill = mode_pill(mtm, &youtube);
@@ -163,25 +153,38 @@ impl CinemaBar {
         for bar in &bars {
             equalizer.addArrangedSubview(bar);
         }
-        equalizer.setEdgeInsets(objc2_foundation::NSEdgeInsets {
-            top: 0.,
-            left: 0.,
-            bottom: 0.,
-            right: 10.,
-        });
         equalizer.setToolTip(Some(&ns("YouTube Music is playing")));
         equalizer.setHidden(true);
-        let switch = island(mtm, &[&youtube_pill, &music_pill, &equalizer]);
-        let indicator = ui::surface(mtm, PILL_HEIGHT / 2., &accent_alpha(0.22));
-        indicator.setBorderColor(&accent_alpha(0.6));
-        indicator.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let modes = horizontal(mtm, 4.);
+        modes.addArrangedSubview(&youtube_pill);
+        modes.addArrangedSubview(&music_pill);
+        modes.addArrangedSubview(&equalizer);
+        let switch = NSView::new(mtm);
+        switch.setTranslatesAutoresizingMaskIntoConstraints(false);
+        switch.addSubview(&modes);
+        let indicator = ui::surface(mtm, CONTROL_RADIUS, &accent_alpha(0.15));
+        indicator.setBorderWidth(0.);
         switch.addSubview_positioned_relativeTo(
             &indicator,
             objc2_app_kit::NSWindowOrderingMode::Below,
             None,
         );
+        activate(&[
+            modes
+                .leadingAnchor()
+                .constraintEqualToAnchor(&switch.leadingAnchor()),
+            modes
+                .trailingAnchor()
+                .constraintEqualToAnchor(&switch.trailingAnchor()),
+            modes
+                .topAnchor()
+                .constraintEqualToAnchor(&switch.topAnchor()),
+            modes
+                .bottomAnchor()
+                .constraintEqualToAnchor(&switch.bottomAnchor()),
+        ]);
 
-        // The field draws nothing itself; the capsule around it is the visible control.
+        // The field draws nothing itself; its containing surface is the visible control.
         let search = FocusSearchField::new(mtm).into_super();
         search.setPlaceholderString(Some(&ns("Search YouTube")));
         search.setToolTip(Some(&ns("Search YouTube")));
@@ -191,8 +194,7 @@ impl CinemaBar {
         search.setDrawsBackground(false);
         search.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
         search.setTranslatesAutoresizingMaskIntoConstraints(false);
-        // Without its bezel the field draws its own magnifier over the text, so the capsule
-        // carries the glyph instead.
+        // Without its bezel the field draws its own magnifier over the text.
         if let Some(cell) = search
             .cell()
             .and_then(|cell| cell.downcast::<objc2_app_kit::NSSearchFieldCell>().ok())
@@ -201,10 +203,13 @@ impl CinemaBar {
         }
         let glyph = objc2_app_kit::NSImageView::new(mtm);
         glyph.setImage(symbol("magnifyingglass", "Search").as_deref());
-        glyph.setContentTintColor(Some(&accent_alpha(0.8)));
+        glyph.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         glyph.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let search_frame = ui::surface(mtm, ISLAND_HEIGHT / 2., &glass_color());
-        glow(&search_frame, EDGE, HALO);
+        let search_frame = ui::surface(
+            mtm,
+            CONTROL_RADIUS,
+            &NSColor::colorWithWhite_alpha(1., 0.06),
+        );
         search_frame.addSubview(&glyph);
         search_frame.addSubview(&search);
 
@@ -219,39 +224,43 @@ impl CinemaBar {
         count.setTextColor(Some(&warm_color()));
         count.setAlignment(NSTextAlignment::Center);
         count.setAccessibilityLabel(Some(&ns("Queued items")));
-        let actions_island = island(
-            mtm,
-            &[
-                &hover_pill(mtm, &save),
-                &hover_pill(mtm, &pip),
-                &hover_pill(mtm, &queue),
-                &count,
-            ],
-        );
-
         let account = icon_button(mtm, "person.crop.circle", "Account");
 
-        let left = horizontal(mtm, 10.);
-        left.addArrangedSubview(&home);
+        let home_pill = hover_pill(mtm, &home);
+        let save_pill = hover_pill(mtm, &save);
+        let pip_pill = hover_pill(mtm, &pip);
+        let left = horizontal(mtm, 12.);
+        left.addArrangedSubview(&home_pill);
         left.addArrangedSubview(&nav);
-        // The switch decides what search looks through, so the two travel together.
-        let center = horizontal(mtm, 10.);
-        center.addArrangedSubview(&switch);
-        center.addArrangedSubview(&search_frame);
-        let right = horizontal(mtm, 10.);
-        right.addArrangedSubview(&actions_island);
-        right.addArrangedSubview(&account);
-        for view in [&left as &NSView, &right, &center] {
+        left.addArrangedSubview(&switch);
+        let right = horizontal(mtm, 4.);
+        right.addArrangedSubview(&save_pill);
+        right.addArrangedSubview(&pip_pill);
+        right.addArrangedSubview(&hover_pill(mtm, &queue));
+        right.addArrangedSubview(&count);
+        right.addArrangedSubview(&hover_pill(mtm, &account));
+        let divider = ui::surface(mtm, 0., &hairline_color());
+        divider.setBorderWidth(0.);
+        for view in [&left as &NSView, &right, &search_frame, &divider] {
             root.addSubview(view);
         }
         let height = root.heightAnchor().constraintEqualToConstant(HEIGHT);
-        // Switch and search stay centered in the window but yield to both sides when narrow.
-        let centered = center
+        // Keep both preferences below AppKit's window-size priority (500).
+        let centered = search_frame
             .centerXAnchor()
             .constraintEqualToAnchor(&root.centerXAnchor());
-        centered.setPriority(700.);
+        centered.setPriority(480.);
         let wide = search_frame.widthAnchor().constraintEqualToConstant(480.);
-        wide.setPriority(600.);
+        wide.setPriority(490.);
+        let search_margins = [
+            search_frame
+                .leadingAnchor()
+                .constraintGreaterThanOrEqualToAnchor_constant(&left.trailingAnchor(), 16.),
+            search_frame
+                .trailingAnchor()
+                .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -16.),
+        ];
+        activate(&search_margins);
         for view in [&search as &NSView, &search_frame] {
             view.setContentCompressionResistancePriority_forOrientation(
                 250.,
@@ -273,18 +282,12 @@ impl CinemaBar {
             right
                 .centerYAnchor()
                 .constraintEqualToAnchor(&root.centerYAnchor()),
-            center
+            search_frame
                 .centerYAnchor()
                 .constraintEqualToAnchor(&root.centerYAnchor()),
-            center
-                .leadingAnchor()
-                .constraintGreaterThanOrEqualToAnchor_constant(&left.trailingAnchor(), 16.),
-            center
-                .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -16.),
             search_frame
                 .heightAnchor()
-                .constraintEqualToConstant(ISLAND_HEIGHT),
+                .constraintEqualToConstant(CONTROL_HEIGHT),
             search_frame
                 .widthAnchor()
                 .constraintGreaterThanOrEqualToConstant(140.),
@@ -307,30 +310,21 @@ impl CinemaBar {
             search
                 .centerYAnchor()
                 .constraintEqualToAnchor(&search_frame.centerYAnchor()),
-            home.widthAnchor().constraintEqualToConstant(ISLAND_HEIGHT),
-            home.heightAnchor().constraintEqualToConstant(ISLAND_HEIGHT),
-            account
-                .widthAnchor()
-                .constraintEqualToConstant(ISLAND_HEIGHT),
-            account
-                .heightAnchor()
-                .constraintEqualToConstant(ISLAND_HEIGHT),
-            count
-                .widthAnchor()
-                .constraintGreaterThanOrEqualToConstant(22.),
+            divider
+                .leadingAnchor()
+                .constraintEqualToAnchor(&root.leadingAnchor()),
+            divider
+                .trailingAnchor()
+                .constraintEqualToAnchor(&root.trailingAnchor()),
+            divider
+                .bottomAnchor()
+                .constraintEqualToAnchor(&root.bottomAnchor()),
+            divider.heightAnchor().constraintEqualToConstant(1.),
         ]);
-        let islands = vec![
-            nav.clone(),
-            switch.clone(),
-            actions_island.clone(),
-            search_frame.clone(),
-        ];
         let bar = Self {
             indicator,
             indicator_constraints: RefCell::new(Vec::new()),
             switch,
-            islands,
-            glyph,
             equalizer,
             bars,
             root,
@@ -345,7 +339,15 @@ impl CinemaBar {
             account,
             search,
             search_frame,
+            left,
+            right,
+            search_margins,
+            home_pill,
+            nav,
+            save_pill,
+            pip_pill,
             count,
+            show_count: Cell::new(true),
             youtube_pill,
             music_pill,
         };
@@ -356,7 +358,7 @@ impl CinemaBar {
         bar
     }
 
-    /// Selects a section; `animated` slides the lit pill over with a little overshoot.
+    /// Selects a section and optionally slides the highlight into place.
     pub fn set_mode(&self, mode: Mode, animated: bool) {
         let (active, inactive) = (ink_color(), NSColor::secondaryLabelColor());
         let youtube_on = matches!(mode, Mode::YouTube);
@@ -387,7 +389,7 @@ impl CinemaBar {
         activate(&constraints);
         if animated && self.switch.window().is_some() {
             let switch = self.switch.clone();
-            crate::motion::animate(0.34, true, move || switch.layoutSubtreeIfNeeded(), || {});
+            crate::motion::animate(0.24, false, move || switch.layoutSubtreeIfNeeded(), || {});
         }
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
@@ -403,36 +405,20 @@ impl CinemaBar {
             .setContentTintColor(Some(if youtube_on { &active } else { &inactive }));
         self.music
             .setContentTintColor(Some(if music_on { &active } else { &inactive }));
-        for (button, selected) in [(&self.youtube, youtube_on), (&self.music, music_on)] {
-            let weight = if selected {
-                unsafe { NSFontWeightSemibold }
-            } else {
-                unsafe { NSFontWeightRegular }
-            };
-            button.setFont(Some(&NSFont::systemFontOfSize_weight(14., weight)));
-        }
         let placeholder = ns(mode.search_placeholder());
         self.search.setPlaceholderString(Some(&placeholder));
         self.search.setAccessibilityLabel(Some(&placeholder));
         self.search.setToolTip(Some(&placeholder));
     }
 
-    /// Retints every lit edge and glow, crossfading from the old color.
+    /// Updates the selection, playback bars, and focused search outline.
     pub fn set_accent(&self, rgb: (f64, f64, f64)) {
         if accent() == rgb {
             return;
         }
         ACCENT.with(|accent| accent.set(rgb));
-        crate::motion::crossfade(&self.root, 0.7);
-        for island in &self.islands {
-            glow(island, EDGE, HALO);
-        }
-        if self.search.currentEditor().is_some() {
-            glow(&self.search_frame, 1., 0.9);
-        }
-        self.glyph.setContentTintColor(Some(&accent_alpha(0.8)));
-        self.indicator.setFillColor(&accent_alpha(0.22));
-        self.indicator.setBorderColor(&accent_alpha(0.6));
+        search_border(&self.search_frame, self.search.currentEditor().is_some());
+        self.indicator.setFillColor(&accent_alpha(0.15));
         for bar in &self.bars {
             bar.setFillColor(&accent_alpha(0.95));
         }
@@ -493,13 +479,31 @@ impl CinemaBar {
     pub fn set_queue_count(&self, count: usize) {
         let text = count.to_string();
         self.count.setStringValue(&ns(&text));
-        self.count.setHidden(count == 0);
+        self.count.setHidden(count == 0 || !self.show_count.get());
         self.count
             .setAccessibilityLabel(Some(&ns(&format!("{count} queued items"))));
         self.queue
             .setToolTip(Some(&ns(&format!("Up Next, {count} items"))));
         self.queue
             .setAccessibilityLabel(Some(&ns(&format!("Up Next, {count} items"))));
+    }
+
+    pub fn set_compact(&self, compact: bool) {
+        self.left.setSpacing(if compact { 6. } else { 12. });
+        self.right.setSpacing(if compact { 2. } else { 4. });
+        let margin = if compact { 8. } else { 16. };
+        self.search_margins[0].setConstant(margin);
+        self.search_margins[1].setConstant(-margin);
+    }
+
+    pub fn set_visible_controls(&self, home: bool, nav: bool, video: bool, count: bool) {
+        self.home_pill.setHidden(!home);
+        self.nav.setHidden(!nav);
+        self.save_pill.setHidden(!video);
+        self.pip_pill.setHidden(!video);
+        self.show_count.set(count);
+        self.count
+            .setHidden(!count || self.count.stringValue().isEqualToString(&ns("0")));
     }
 
     pub fn set_navigation(&self, can_back: bool, can_forward: bool) {
@@ -521,18 +525,20 @@ fn mode_button(mtm: MainThreadMarker, title: &str) -> Retained<NSButton> {
     let button = NSButton::new(mtm);
     button.setBordered(false);
     button.setTitle(&ns(title));
+    button.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
+        NSFontWeightMedium
+    })));
     button.setToolTip(Some(&ns(title)));
     button.setAccessibilityLabel(Some(&ns(title)));
     button.setTranslatesAutoresizingMaskIntoConstraints(false);
     button
 }
 
-/// The rounded highlight behind one section of the switch, with `button` filling it.
+/// The target for one section of the switch.
 fn mode_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
-    let pill = ui::surface(mtm, PILL_HEIGHT / 2., &NSColor::clearColor());
-    pill.setBorderColor(&accent_alpha(0.6));
+    let pill = ui::surface(mtm, CONTROL_RADIUS, &NSColor::clearColor());
     pill.setBorderWidth(0.);
-    fill_pill(&pill, button, 15.);
+    fill_pill(&pill, button, 12.);
     pill
 }
 
@@ -555,17 +561,20 @@ fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
     pill.setBoxType(NSBoxType::Custom);
     pill.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
     pill.setBorderWidth(0.);
-    pill.setCornerRadius(PILL_HEIGHT / 2.);
+    pill.setContentViewMargins(NSSize::new(0., 0.));
+    pill.setCornerRadius(CONTROL_RADIUS);
     pill.setFillColor(&NSColor::clearColor());
     pill.setTranslatesAutoresizingMaskIntoConstraints(false);
-    fill_pill(&pill, button, 10.);
+    fill_pill(&pill, button, 0.);
+    activate(&[pill.widthAnchor().constraintEqualToConstant(CONTROL_HEIGHT)]);
     pill
 }
 
 fn fill_pill(pill: &NSBox, button: &NSButton, inset: f64) {
     pill.addSubview(button);
     activate(&[
-        pill.heightAnchor().constraintEqualToConstant(PILL_HEIGHT),
+        pill.heightAnchor()
+            .constraintEqualToConstant(CONTROL_HEIGHT),
         button
             .leadingAnchor()
             .constraintEqualToAnchor_constant(&pill.leadingAnchor(), inset),
@@ -579,33 +588,6 @@ fn fill_pill(pill: &NSBox, button: &NSButton, inset: f64) {
             .bottomAnchor()
             .constraintEqualToAnchor(&pill.bottomAnchor()),
     ]);
-}
-
-/// A capsule holding one group of controls. Every island in the bar has the same height.
-fn island(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSBox> {
-    let island = ui::surface(mtm, ISLAND_HEIGHT / 2., &glass_color());
-    glow(&island, EDGE, HALO);
-    let stack = horizontal(mtm, 1.);
-    for view in views {
-        stack.addArrangedSubview(view);
-    }
-    island.addSubview(&stack);
-    let inset = (ISLAND_HEIGHT - PILL_HEIGHT) / 2.;
-    activate(&[
-        island
-            .heightAnchor()
-            .constraintEqualToConstant(ISLAND_HEIGHT),
-        stack
-            .leadingAnchor()
-            .constraintEqualToAnchor_constant(&island.leadingAnchor(), inset),
-        stack
-            .trailingAnchor()
-            .constraintEqualToAnchor_constant(&island.trailingAnchor(), -inset),
-        stack
-            .centerYAnchor()
-            .constraintEqualToAnchor(&island.centerYAnchor()),
-    ]);
-    island
 }
 
 fn any_disabled_button(view: &NSView) -> bool {
@@ -645,7 +627,7 @@ impl HoverBox {
 }
 
 define_class!(
-    /// Search field that outlines its capsule in the accent color while it has focus.
+    /// Search field that outlines its surrounding surface while it has focus.
     #[unsafe(super(NSSearchField, NSTextField, NSControl, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     struct FocusSearchField;
@@ -655,7 +637,7 @@ define_class!(
         fn become_first_responder(&self) -> bool {
             let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
             if became {
-                self.light_capsule(1., 0.9);
+                self.update_border(true);
             }
             became
         }
@@ -663,7 +645,7 @@ define_class!(
         #[unsafe(method(textDidEndEditing:))]
         fn text_did_end_editing(&self, notification: &NSNotification) {
             let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
-            self.light_capsule(EDGE, HALO);
+            self.update_border(false);
         }
     }
 );
@@ -673,11 +655,11 @@ impl FocusSearchField {
         unsafe { msg_send![Self::alloc(mtm), init] }
     }
 
-    fn light_capsule(&self, edge: f64, halo: f64) {
+    fn update_border(&self, focused: bool) {
         let mut view = unsafe { self.superview() };
         while let Some(current) = view {
-            if let Some(capsule) = current.downcast_ref::<NSBox>() {
-                glow(capsule, edge, halo);
+            if let Some(frame) = current.downcast_ref::<NSBox>() {
+                search_border(frame, focused);
                 return;
             }
             view = unsafe { current.superview() };

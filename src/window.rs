@@ -128,6 +128,7 @@ impl AppDelegate {
         }
         let suggestions = suggestions::Suggestions::new(mtm, &content, &bar.search_frame);
         let _ = self.ivars().bar.set(bar);
+        self.apply_toolbar_appearance();
         let _ = self.ivars().container.set(container.clone());
         let _ = self.ivars().backdrop.set(backdrop);
         content.addSubview(&placeholder.root);
@@ -606,6 +607,7 @@ impl AppDelegate {
                 Some(mine("Search…", sel!(focusSearch:), "l")),
                 Some(mine("Command Palette…", sel!(showCommandPalette:), "k")),
                 Some(mine("Open in Browser", sel!(openBrowser:), "")),
+                Some(mine("Pin Music Page", sel!(toggleMusicPin:), "d")),
                 None,
                 Some(mine("Import Lists…", sel!(importLists:), "")),
                 Some(mine("Export Lists…", sel!(exportLists:), "")),
@@ -636,6 +638,7 @@ impl AppDelegate {
             vec![
                 Some(mine("YouTube", sel!(showYouTube:), "1")),
                 Some(mine("YouTube Music", sel!(showMusic:), "2")),
+                Some(mine("Continue Listening", sel!(continueListening:), "")),
                 None,
                 Some(with_mods(
                     mine("Show Up Next", sel!(toggleQueue:), "s"),

@@ -77,6 +77,7 @@ impl AppDelegate {
     /// YouTube Music's player bar changed: keep its track, fetch new artwork, refresh the card.
     pub(crate) fn on_now_playing(&self, track: web::Track) {
         let ivars = self.ivars();
+        self.remember_music_track(&track);
         let artwork = track.artwork_url();
         let stale = ivars
             .artwork

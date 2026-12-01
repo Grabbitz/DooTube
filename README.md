@@ -33,10 +33,12 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Video quality**: Controls → Video Quality plays every video at the quality you pick, or the best below it.
 - **Sleep timer**: Controls → Sleep Timer pauses playback after 15–60 minutes or when the current video or track ends.
 - **Mini Player** (⌃⌘M): a small floating window with Music's track and controls. While it is open, Music keeps playing when the main window is closed or hidden.
+- **Continue Listening**: reopen the last track you played in YouTube Music from the Mini Player, View → Continue Listening, or ⌘K.
 - **Open links from other apps**: select a YouTube link and choose Services → Open in DooTube, run `open -a DooTube <link>`, or use `dootube://open?url=<link>` and `dootube://search?q=<text>` links.
-- **Command palette** (⌘K): find and run any command, saved video, or list.
-- **Ambient look**: the toolbar's glow takes its color from what you're watching or listening to.
-- **Settings** (⌘,): start section, accent color, Reduce motion, background playback, Shorts, and more.
+- **Music Pins**: press ⌘D on a YouTube Music album or playlist to pin or unpin it. Press ⌘K to find a pin by name, or search “Music Pins” for recent pins.
+- **Command palette** (⌘K): find commands, Music Pins, saved videos, and lists.
+- **Ambient accent**: toolbar highlights take their color from what you're watching or listening to.
+- **Settings** (⌘,): start section, accent color, Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide the Home logo, Back/Forward, video actions, and the Up Next count.
 - **Beta** (Settings → Beta): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
