@@ -1,6 +1,6 @@
 # DooTube — resume checkpoint
 
-Updated 2026-11-30 (0.7.0). Earlier checkpoints (including the Cinema UI of 0.3.0) are in Git history.
+Updated 2026-12-02 (0.7.1). Earlier checkpoints (including the Cinema UI of 0.3.0) are in Git history.
 
 ## Confirmed direction
 
@@ -10,7 +10,7 @@ Updated 2026-11-30 (0.7.0). Earlier checkpoints (including the Cinema UI of 0.3.
 
 ## Where things are
 
-- Published GitHub release: **0.7.0** (2026-11-30), [release page](https://github.com/Grabbitz/DooTube/releases/tag/v0.7.0). `main` matches it.
+- **0.7.1** (2026-12-02) adds Undo for Up Next removals and fixes frame capture filename collisions, clearing A–B loops, and global shortcut routing. [Release page](https://github.com/Grabbitz/DooTube/releases/tag/v0.7.1)
 - 0.7.0 added Settings (⌘,; `src/settings.rs` holds every key, its default, and how it applies) and four Beta features, off by default (`src/beta.rs`): SponsorBlock skipping via a hash-prefix request, an A–B loop, frame capture to `~/Pictures/DooTube`, and ⌃⌥⌘ P/]/[ shortcuts that work in any app (Carbon hot keys; ⌃⌥Space was avoided because macOS uses it to switch input sources). Seen working: the Settings window's General and Beta panes, and SponsorBlock's live reply shape. Not seen: any Beta feature with a playing video, the other Settings panes, or each setting's effect.
 - 0.6.0 added resume for every video (page `localStorage`, last 300), Focus Mode, a default video quality (YouTube's internal `setPlaybackQualityRange`), a sleep timer, a borderless Mini Player that keeps Music playing while the window is away, several Up Next lists with JSON import/export, links from other apps (Services, `open -a`, `dootube:`), and a daily GitHub update check. Look and feel: a new icon, an accent color taken from the playing thumbnail or artwork, a save flight into Up Next, a springing Up Next panel with watch progress and hover actions, a ⌘K command palette, a sliding section switch, Music equalizer bars, iconed notices, haptics, and a breathing loading logo. Motion helpers live in `src/motion.rs`.
 - Seen working in the debug app (screenshots): cold launch and running `dootube:` links, every new menu, Focus Mode hiding comments and suggestions, the accent turning orange on an orange thumbnail, the ⌘K palette, the Up Next panel with a thumbnail row, and the update check reaching GitHub. Not seen: the save flight after its rewrite to a layer transform, the Mini Player, equalizer bars, row hover actions, palette typing, haptics, notice motion, the loading logo, resume, quality, the sleep timer, and Services.
