@@ -45,6 +45,8 @@ impl AppDelegate {
         unsafe {
             notice.close.setTarget(Some(self));
             notice.close.setAction(Some(sel!(hideNotice:)));
+            notice.undo.setTarget(Some(self));
+            notice.undo.setAction(Some(sel!(undoRemoval:)));
         }
         let auto_next = ui::AutoNextNotice::new(mtm);
         unsafe {
@@ -129,7 +131,6 @@ impl AppDelegate {
         let _ = self.ivars().container.set(container.clone());
         let _ = self.ivars().backdrop.set(backdrop);
         content.addSubview(&placeholder.root);
-        content.addSubview(&notice.root);
         // Above the page and the overlays added before it.
         content.addSubview_positioned_relativeTo(
             &suggestions.root,
@@ -146,18 +147,6 @@ impl AppDelegate {
                 .root
                 .centerYAnchor()
                 .constraintEqualToAnchor(&container.centerYAnchor()),
-            notice
-                .root
-                .centerXAnchor()
-                .constraintEqualToAnchor(&safe.centerXAnchor()),
-            notice
-                .root
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&safe.bottomAnchor(), -20.),
-            notice
-                .root
-                .widthAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&safe.widthAnchor(), -40.),
         ]);
         let scrim = NSBox::new(mtm);
         scrim.setBoxType(NSBoxType::Custom);
@@ -203,9 +192,22 @@ impl AppDelegate {
         drawer.addSubview(&close);
         drawer.addSubview(&sidebar);
         content.addSubview(&drawer);
+        content.addSubview(&notice.root);
         // Keep the countdown actionable even when the drawer and its scrim are already open.
         content.addSubview(&auto_next.root);
         ui::activate(&[
+            notice
+                .root
+                .centerXAnchor()
+                .constraintEqualToAnchor(&safe.centerXAnchor()),
+            notice
+                .root
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&safe.bottomAnchor(), -20.),
+            notice
+                .root
+                .widthAnchor()
+                .constraintLessThanOrEqualToAnchor_constant(&safe.widthAnchor(), -40.),
             auto_next
                 .root
                 .centerXAnchor()
@@ -762,6 +764,7 @@ impl AppDelegate {
                 )),
                 None,
                 Some(mine("Remove from Up Next", sel!(removeSaved:), "\u{8}")),
+                Some(mine("Undo Last Removal", sel!(undoRemoval:), "")),
                 None,
                 Some({
                     let (holder, menu) = ui::submenu(mtm, "Lists", vec![]);

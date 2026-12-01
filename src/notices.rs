@@ -23,6 +23,7 @@ impl AppDelegate {
                 object: Option::<&AnyObject>::None
             ];
         }
+        notice.undo.setHidden(true);
         notice.show(text);
         if let Some(delay) = hide_after {
             unsafe {

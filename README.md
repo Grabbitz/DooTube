@@ -27,7 +27,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Opens straight into YouTube** with its own feed and sidebar, like youtube.com.
 - **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, Save, PiP, Up Next, and your account. The official players remain unchanged.
 - **Google sign-in** in the app. Your existing WebKit session is retained.
-- **Up Next**: save videos with ⌘S, then reorder or remove them in the on-demand drawer. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
+- **Up Next**: save videos with ⌘S, then reorder or remove them in the drawer. Click **Undo** to restore a removed video to its place with its watch progress. **Up Next → Undo Last Removal** stays available until the next list edit or switch. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
 - **Resume where you left off**: every YouTube video starts where you stopped watching it (Controls → Resume Videos Where You Left Off).
 - **Focus Mode** (⇧⌘F): watch pages without comments, suggested videos, or end-screen cards.
 - **Video quality**: Controls → Video Quality plays every video at the quality you pick, or the best below it.

@@ -228,9 +228,42 @@ impl AppDelegate {
         }
         *state = candidate;
         drop(stored);
+        // A later list edit can change the meaning of the saved row index.
+        self.ivars().removed_video.borrow_mut().take();
+        if let Some(notice) = self.ivars().notice.get() {
+            notice.undo.setHidden(true);
+        }
         self.cancel_auto_next();
         self.reload_sidebar();
         true
+    }
+
+    pub(crate) fn remove_saved(&self, index: usize) {
+        let mut removed = None;
+        if self.change_queue(|state| {
+            removed = state.remove(index);
+            removed.is_some()
+        }) && let Some(item) = removed
+        {
+            let text = format!("Removed “{}”.", item.label());
+            *self.ivars().removed_video.borrow_mut() = Some((index, item));
+            self.present_notice(&text, Some(8.));
+            if let Some(notice) = self.ivars().notice.get() {
+                notice.undo.setHidden(false);
+            }
+        }
+    }
+
+    pub(crate) fn undo_removal(&self) {
+        let Some((index, item)) = self.ivars().removed_video.borrow().clone() else {
+            return;
+        };
+        if self.change_queue(|state| {
+            state.up_next.insert(index, item);
+            true
+        }) {
+            self.show_notice("Video restored to its original position.");
+        }
     }
 
     /// Remembers where a saved video was left. Saved quietly: no sidebar reload (it would

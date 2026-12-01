@@ -488,6 +488,7 @@ pub struct PagePrefs {
     pub hide_shorts: bool,
     /// Ask DooTube for SponsorBlock segments and skip them.
     pub sponsorblock: bool,
+    pub ab_loop: bool,
 }
 
 /// Applies changed settings to an open page; new pages get them from [`page_script`].
@@ -513,11 +514,16 @@ pub fn page_script(prefs: PagePrefs) -> String {
   }}
   const post = (message) => window.webkit.messageHandlers.{MESSAGE_HANDLER}.postMessage(JSON.stringify(message));
   let prefs = {prefs};
+  let loops = new WeakMap();
   const applyPrefs = () => {{
     document.documentElement.toggleAttribute("data-dootube-focus", prefs.focus);
     document.documentElement.toggleAttribute("data-dootube-hide-shorts", prefs.hide_shorts);
   }};
-  window.__dootubeSetPrefs = (next) => {{ prefs = next; applyPrefs(); }};
+  window.__dootubeSetPrefs = (next) => {{
+    if (!next.ab_loop) loops = new WeakMap();
+    prefs = next;
+    applyPrefs();
+  }};
   applyPrefs();
   const report = (event) => {{
     const media = event.target;
@@ -547,12 +553,14 @@ pub fn page_script(prefs: PagePrefs) -> String {
   // A–B loop (Settings → Beta): `a` marks the start, `b` the end, `clear` stops. The loop
   // belongs to the playing element and ends when it loads another video.
   window.__dootubeLoop = (command) => {{
+    if (!prefs.ab_loop) return "none";
     const videos = [...document.querySelectorAll("video")].filter((video) => video.readyState > 0);
     const video = videos.find((video) => !video.paused) || videos[0];
     if (!video) return "none";
-    if (command === "clear") {{ video.__dootubeLoop = null; return "clear"; }}
-    const loop = video.__dootubeLoop || (video.__dootubeLoop = {{ a: null, b: null }});
+    if (command === "clear") {{ loops.delete(video); return "clear"; }}
+    const loop = loops.get(video) || {{ a: null, b: null }};
     if (command === "a") {{
+      loops.set(video, loop);
       loop.a = video.currentTime;
       if (loop.b !== null && loop.b <= loop.a) loop.b = null;
       return "a:" + loop.a;
@@ -563,10 +571,10 @@ pub fn page_script(prefs: PagePrefs) -> String {
     return "b:" + loop.a + ":" + loop.b;
   }};
   document.addEventListener("timeupdate", (event) => {{
-    const video = event.target, loop = video && video.__dootubeLoop;
-    if (loop && loop.a !== null && loop.b !== null && video.currentTime >= loop.b) video.currentTime = loop.a;
+    const video = event.target, loop = loops.get(video);
+    if (loop && loop.b !== null && video.currentTime >= loop.b) video.currentTime = loop.a;
   }}, true);
-  document.addEventListener("loadstart", (event) => {{ if (event.target) event.target.__dootubeLoop = null; }}, true);
+  document.addEventListener("loadstart", (event) => loops.delete(event.target), true);
   document.addEventListener("enterpictureinpicture", () => post({{ type: "pip", active: true }}), true);
   document.addEventListener("leavepictureinpicture", () => post({{ type: "pip", active: false }}), true);
   if (["www.youtube.com", "youtube.com", "m.youtube.com"].includes(host)) {{

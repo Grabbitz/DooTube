@@ -307,12 +307,8 @@ impl AppState {
         });
         true
     }
-    pub fn remove(&mut self, index: usize) -> bool {
-        if index >= self.up_next.len() {
-            return false;
-        }
-        self.up_next.remove(index);
-        true
+    pub fn remove(&mut self, index: usize) -> Option<QueueItem> {
+        (index < self.up_next.len()).then(|| self.up_next.remove(index))
     }
     /// Records where the saved item for `url`'s video was left, and its length; `false` when it
     /// isn't saved or nothing changed.
@@ -570,6 +566,32 @@ pub fn frame_file_name(title: &str, seconds: f64) -> String {
         0
     };
     format!("{title} {}-{:02}.png", seconds / 60, seconds % 60)
+}
+
+/// Keeps every capture, even when two writers choose the same name.
+pub fn write_frame(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+    use std::io::{ErrorKind, Write};
+    fs::create_dir_all(folder)?;
+    let stem = name.trim_end_matches(".png");
+    let mut candidate = name.to_owned();
+    let mut suffix = 2u64;
+    loop {
+        let path = folder.join(&candidate);
+        match fs::File::create_new(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    let _ = fs::remove_file(path);
+                    return Err(error);
+                }
+                return Ok(candidate);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                candidate = format!("{stem}-{suffix}.png");
+                suffix += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// HSV (each 0…1) of an sRGB color.
@@ -1042,8 +1064,8 @@ mod tests {
         assert!(state.add(&b, None));
         assert!(state.move_item(0, 1));
         assert_eq!(state.up_next[0].url, b.as_str());
-        assert!(state.remove(1));
-        assert!(!state.remove(4));
+        assert!(state.remove(1).is_some());
+        assert!(state.remove(4).is_none());
     }
     #[test]
     fn dropping_between_saved_rows_moves_to_that_gap() {
@@ -1240,5 +1262,35 @@ mod tests {
                 std::process::id()
             ))
             .join("state.json")
+    }
+
+    #[test]
+    fn captures_never_overwrite_an_existing_frame() {
+        let folder = test_state_path();
+        let name = frame_file_name("Clip", 10.);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(&name), b"original").unwrap();
+        std::thread::scope(|scope| {
+            let captures: Vec<_> = [1, 2, 3]
+                .into_iter()
+                .map(|byte| {
+                    let (folder, name) = (&folder, &name);
+                    scope.spawn(move || (write_frame(folder, name, &[byte]).unwrap(), byte))
+                })
+                .collect();
+            let mut names = Vec::new();
+            for capture in captures {
+                let (name, byte) = capture.join().unwrap();
+                assert_eq!(fs::read(folder.join(&name)).unwrap(), [byte]);
+                names.push(name);
+            }
+            names.sort();
+            assert_eq!(
+                names,
+                ["Clip 0-10-2.png", "Clip 0-10-3.png", "Clip 0-10-4.png"]
+            );
+        });
+        assert_eq!(fs::read(folder.join(name)).unwrap(), b"original");
+        fs::remove_dir_all(folder.parent().unwrap()).unwrap();
     }
 }

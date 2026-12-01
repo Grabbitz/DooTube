@@ -547,6 +547,7 @@ pub struct Notice {
     pub root: Retained<NSBox>,
     icon: Retained<NSImageView>,
     label: Retained<NSTextField>,
+    pub undo: Retained<NSButton>,
     pub close: Retained<NSButton>,
 }
 
@@ -610,10 +611,18 @@ impl Notice {
         close.setBordered(false);
         close.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
         close.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let undo = unsafe { NSButton::buttonWithTitle_target_action(&ns("Undo"), None, None, mtm) };
+        undo.setToolTip(Some(&ns("Restore the removed video")));
+        undo.setHidden(true);
+        let buttons = NSStackView::new(mtm);
+        buttons.setSpacing(6.);
+        buttons.setTranslatesAutoresizingMaskIntoConstraints(false);
+        buttons.addArrangedSubview(&undo);
+        buttons.addArrangedSubview(&close);
         let content = NSView::new(mtm);
         content.addSubview(&icon);
         content.addSubview(&label);
-        content.addSubview(&close);
+        content.addSubview(&buttons);
         root.setContentView(Some(&content));
         activate(&[
             icon.leadingAnchor()
@@ -630,13 +639,13 @@ impl Notice {
             label
                 .bottomAnchor()
                 .constraintEqualToAnchor_constant(&content.bottomAnchor(), -10.),
-            close
+            buttons
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&label.trailingAnchor(), 10.),
-            close
+            buttons
                 .trailingAnchor()
                 .constraintEqualToAnchor_constant(&content.trailingAnchor(), -10.),
-            close
+            buttons
                 .centerYAnchor()
                 .constraintEqualToAnchor(&content.centerYAnchor()),
         ]);
@@ -645,6 +654,7 @@ impl Notice {
             root,
             icon,
             label,
+            undo,
             close,
         }
     }

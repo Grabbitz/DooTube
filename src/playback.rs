@@ -36,6 +36,7 @@ pub(crate) fn page_prefs() -> web::PagePrefs {
             .unwrap_or(""),
         hide_shorts: settings::flag(settings::HIDE_SHORTS),
         sponsorblock: settings::flag(settings::SPONSORBLOCK),
+        ab_loop: settings::flag(settings::LOOP),
     }
 }
 

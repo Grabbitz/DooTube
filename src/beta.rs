@@ -4,6 +4,7 @@
 use super::*;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard};
 use objc2_foundation::NSDictionary;
+use objc2_web_kit::WKMediaPlaybackState;
 
 unsafe extern "C" {
     /// CommonCrypto, part of libSystem.
@@ -268,19 +269,19 @@ impl AppDelegate {
             self.show_notice("Couldn't capture that frame.");
             return;
         };
-        let path = folder.join(name);
-        if let Err(error) =
-            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, png.to_vec()))
-        {
-            self.show_notice(&format!("Couldn't save the frame: {error}"));
-            return;
-        }
+        let name = match core::write_frame(&folder, name, &png.to_vec()) {
+            Ok(name) => name,
+            Err(error) => {
+                self.show_notice(&format!("Couldn't save the frame: {error}"));
+                return;
+            }
+        };
         let pasteboard = NSPasteboard::generalPasteboard();
         pasteboard.clearContents();
-        pasteboard.writeObjects(&NSArray::from_slice(&[ProtocolObject::from_ref(image)]));
-        self.show_notice(&format!(
-            "Saved {name} to Pictures → DooTube and copied it."
-        ));
+        let copied =
+            pasteboard.writeObjects(&NSArray::from_slice(&[ProtocolObject::from_ref(image)]));
+        let detail = if copied { " and copied it" } else { "" };
+        self.show_notice(&format!("Saved {name} to Pictures → DooTube{detail}."));
     }
 
     /// Registers or removes the any-app shortcuts to match Settings.
@@ -330,13 +331,39 @@ impl AppDelegate {
         }
     }
 
-    /// A shortcut from any app: Music when it has a track, otherwise the YouTube video.
-    fn global_media_key(&self, action: &str) {
-        if !self.ivars().track.borrow().title.is_empty() {
-            self.music_control(action);
-        } else if let Some(pane) = self.pane(Mode::YouTube) {
-            run_js(&pane.web, &video_control_script(action));
-        }
+    fn global_media_key(&self, action: &'static str) {
+        let Some(youtube) = self.pane(Mode::YouTube) else {
+            return;
+        };
+        let this = self.retain();
+        let block = RcBlock::new(move |state| {
+            let target = shortcut_target(
+                this.ivars().mode.get(),
+                state == WKMediaPlaybackState::Playing,
+                this.ivars().track.borrow().playing,
+            );
+            match target {
+                Mode::Music => this.music_control(action),
+                Mode::YouTube => {
+                    if let Some(pane) = this.pane(Mode::YouTube) {
+                        run_js(&pane.web, &video_control_script(action));
+                    }
+                }
+            }
+        });
+        unsafe {
+            youtube
+                .web
+                .requestMediaPlaybackStateWithCompletionHandler(&block)
+        };
+    }
+}
+
+fn shortcut_target(active: Mode, youtube_playing: bool, music_playing: bool) -> Mode {
+    match (youtube_playing, music_playing) {
+        (true, false) => Mode::YouTube,
+        (false, true) => Mode::Music,
+        _ => active,
     }
 }
 
@@ -348,5 +375,15 @@ mod tests {
     fn sponsorblock_hash_prefix_is_sha256() {
         // The published test vector: SHA-256("abc") = ba7816bf….
         assert_eq!(hash_prefix("abc"), "ba78");
+    }
+
+    #[test]
+    fn shortcuts_follow_playback_then_the_open_section() {
+        for active in Mode::ALL {
+            assert_eq!(shortcut_target(active, true, false), Mode::YouTube);
+            assert_eq!(shortcut_target(active, false, true), Mode::Music);
+            assert_eq!(shortcut_target(active, false, false), active);
+            assert_eq!(shortcut_target(active, true, true), active);
+        }
     }
 }

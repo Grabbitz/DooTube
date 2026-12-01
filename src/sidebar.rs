@@ -359,6 +359,8 @@ impl AppDelegate {
             self.save_state_for_current() == Some(false)
         } else if action == sel!(openSaved:) || action == sel!(removeSaved:) {
             self.target_saved_index(sender).is_some()
+        } else if action == sel!(undoRemoval:) {
+            self.ivars().removed_video.borrow().is_some()
         } else if action == sel!(moveSavedUp:) {
             self.target_saved_index(sender)
                 .is_some_and(|index| index > 0)

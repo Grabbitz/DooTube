@@ -180,8 +180,8 @@ const BETA: &[Setting] = &[
     Setting {
         key: GLOBAL_KEYS,
         title: "Shortcuts that work in any app",
-        detail: "⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, and ⌃⌥⌘[ goes back — Music first, \
-                 otherwise the YouTube video.",
+        detail: "⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, and ⌃⌥⌘[ goes back. Shortcuts control \
+                 the section that's playing, or the open section when paused.",
         kind: Kind::Toggle(false),
     },
 ];
@@ -430,7 +430,7 @@ impl AppDelegate {
     /// Makes a changed setting take effect now.
     pub(crate) fn apply_setting(&self, key: &str) {
         match key {
-            RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK => self.apply_page_prefs(),
+            RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK | LOOP => self.apply_page_prefs(),
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
             ACCENT => self.update_accent(),

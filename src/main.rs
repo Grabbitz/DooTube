@@ -206,6 +206,7 @@ struct AppIvars {
     window_minimized: Cell<bool>,
     window_closed: Cell<bool>,
     queue: RefCell<Queue>,
+    removed_video: RefCell<Option<(usize, core::QueueItem)>>,
     /// The drawer's heading: the open list's name.
     queue_title: OnceCell<Retained<NSTextField>>,
     /// Up Next → Lists, rebuilt whenever the lists change.
@@ -1078,14 +1079,18 @@ define_class!(
         #[unsafe(method(rowRemove:))]
         fn action_row_remove(&self, sender: &NSView) {
             if let Some(index) = self.saved_index_of(sender) {
-                self.change_queue(|state| state.remove(index));
+                self.remove_saved(index);
             }
         }
         #[unsafe(method(removeSaved:))]
         fn action_remove_saved(&self, sender: Option<&AnyObject>) {
             if let Some(index) = self.target_saved_index(sender) {
-                self.change_queue(|state| state.remove(index));
+                self.remove_saved(index);
             }
+        }
+        #[unsafe(method(undoRemoval:))]
+        fn action_undo_removal(&self, _sender: Option<&AnyObject>) {
+            self.undo_removal();
         }
         #[unsafe(method(moveSavedUp:))]
         fn action_move_up(&self, sender: Option<&AnyObject>) {
@@ -1276,6 +1281,7 @@ impl AppDelegate {
             window_minimized: Cell::new(false),
             window_closed: Cell::new(false),
             queue: RefCell::new(load_state()),
+            removed_video: RefCell::default(),
             queue_title: OnceCell::new(),
             lists_menu: OnceCell::new(),
             pending_links: RefCell::new(Vec::new()),
