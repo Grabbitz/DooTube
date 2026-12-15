@@ -14,32 +14,40 @@ use crate::{
     web::Mode,
 };
 
-// Match YouTube's dark gray so the native row blends into the page.
+// Deep obsidian-navy base matching the crystal glass ribbon logo.
 pub fn background_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.059, 0.059, 0.059, 1.)
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.043, 0.055, 0.078, 1.)
 }
 
-/// Floating surfaces: the Up Next panel, notices, and search suggestions.
+/// Floating surfaces: the Up Next, Chapters & Bookmarks, Lyrics panels, notices, and suggestions.
 pub fn raised_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.086, 0.098, 0.102, 1.)
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.059, 0.082, 0.133, 1.)
 }
 
-/// Amber for saved videos and the Up Next count.
+/// Iridescent violet highlight for saved bookmarks and counts.
+pub fn highlight_color() -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.639, 0.522, 1.0, 1.)
+}
+
+/// Amber for warning and error notices.
 pub fn warm_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.949, 0.722, 0.294, 1.)
 }
 
-/// One-point edge of controls and floating surfaces.
+/// Cool frosted glass one-point edge of controls and floating surfaces.
 pub fn hairline_color() -> Retained<NSColor> {
-    NSColor::colorWithWhite_alpha(1., 0.1)
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.48, 0.80, 1.0, 0.15)
 }
 
-/// The default accent for dark backgrounds.
+/// Primary crystal cyan from the glass ribbon logo.
+pub const BRAND_CYAN: (f64, f64, f64) = (0.220, 0.780, 1.0);
+
+/// Teal preset accent.
 pub const TEAL: (f64, f64, f64) = (0.271, 0.878, 0.796);
 
 thread_local! {
-    /// The chrome's accent: [`TEAL`], or a color taken from what is playing.
-    static ACCENT: Cell<(f64, f64, f64)> = const { Cell::new(TEAL) };
+    /// The chrome's accent: [`BRAND_CYAN`], or a color taken from what is playing.
+    static ACCENT: Cell<(f64, f64, f64)> = const { Cell::new(BRAND_CYAN) };
 }
 
 pub fn accent() -> (f64, f64, f64) {
@@ -60,13 +68,13 @@ fn search_border(view: &NSBox, focused: bool) {
     view.setBorderColor(&color);
 }
 
-/// Resting tint of toolbar glyphs: brighter than secondary text, quieter than a title.
+/// Resting tint of toolbar glyphs: crisp icy white.
 fn icon_color() -> Retained<NSColor> {
-    NSColor::colorWithWhite_alpha(1., 0.88)
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.89, 0.95, 1.0, 0.9)
 }
 
 fn ink_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.957527, 0.945432, 0.934476, 1.)
+    NSColor::colorWithSRGBRed_green_blue_alpha(0.937, 0.965, 1.0, 1.)
 }
 
 pub struct CinemaBar {
@@ -217,7 +225,7 @@ impl CinemaBar {
         let search_frame = ui::surface(
             mtm,
             CONTROL_RADIUS,
-            &NSColor::colorWithWhite_alpha(1., 0.06),
+            &NSColor::colorWithSRGBRed_green_blue_alpha(0.35, 0.72, 1.0, 0.07),
         );
         search_frame.addSubview(&glyph);
         search_frame.addSubview(&search);
@@ -233,7 +241,7 @@ impl CinemaBar {
             13.,
             unsafe { NSFontWeightSemibold },
         )));
-        count.setTextColor(Some(&warm_color()));
+        count.setTextColor(Some(&highlight_color()));
         count.setAlignment(NSTextAlignment::Center);
         count.setAccessibilityLabel(Some(&ns("Queued items")));
         let account = icon_button(mtm, "person.crop.circle", "Account");
@@ -497,7 +505,7 @@ impl CinemaBar {
 
     pub fn set_saved(&self, saved: Option<bool>) {
         let (name, tip, color) = match saved {
-            Some(true) => ("bookmark.fill", "Saved in Up Next", warm_color()),
+            Some(true) => ("bookmark.fill", "Saved in Up Next", highlight_color()),
             Some(false) => ("bookmark", "Save video", icon_color()),
             None => (
                 "bookmark",
@@ -668,7 +676,9 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             if !any_disabled_button(self) {
-                self.setFillColor(&NSColor::colorWithWhite_alpha(1., 0.1));
+                self.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
+                    0.35, 0.75, 1.0, 0.13,
+                ));
             }
         }
 

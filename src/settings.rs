@@ -50,8 +50,10 @@ pub(crate) struct Setting {
     pub kind: Kind,
 }
 
-const ACCENTS: [(&str, &str); 7] = [
+const ACCENTS: [(&str, &str); 9] = [
     ("Ambient (from what's playing)", "ambient"),
+    ("Crystal Cyan", "cyan"),
+    ("Cobalt", "cobalt"),
     ("Teal", "teal"),
     ("Amber", "amber"),
     ("Violet", "violet"),
@@ -63,6 +65,8 @@ const ACCENTS: [(&str, &str); 7] = [
 /// A fixed accent color, or `None` for the ambient one.
 pub(crate) fn accent_preset() -> Option<Rgb> {
     match choice(ACCENT) {
+        "cyan" => Some(cinema_bar::BRAND_CYAN),
+        "cobalt" => Some((0.184, 0.420, 1.0)),
         "teal" => Some(cinema_bar::TEAL),
         "amber" => Some((0.961, 0.722, 0.294)),
         "violet" => Some((0.659, 0.533, 1.)),

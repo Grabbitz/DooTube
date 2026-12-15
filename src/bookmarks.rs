@@ -844,7 +844,7 @@ impl AppDelegate {
             unsafe { NSFontWeightMedium },
         )));
         let badge_color = if is_bookmark {
-            cinema_bar::warm_color()
+            cinema_bar::highlight_color()
         } else {
             cinema_bar::accent_alpha(0.95)
         };

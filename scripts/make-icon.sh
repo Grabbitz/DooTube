@@ -1,23 +1,29 @@
 #!/bin/bash
-# Render the editable SVG into a macOS iconset and ICNS bundle resource.
+# Render the source logo (or editable SVG fallback) into a macOS iconset and ICNS bundle resource.
 set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+PNG="$ROOT/resources/icon/DooTube-source.png"
 SVG="$ROOT/resources/icon/DooTube.svg"
+SOURCE="$SVG"
+if [[ -f "$PNG" ]]; then
+    SOURCE="$PNG"
+fi
 TEMP_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/DooTube.XXXXXX")"
 ICONSET="$TEMP_DIR/DooTube.iconset"
 /bin/mkdir "$ICONSET"
 trap '/bin/rm -rf "$TEMP_DIR"' EXIT
 
-/usr/bin/swift - "$SVG" "$ICONSET" <<'SWIFT'
+/usr/bin/swift - "$SOURCE" "$ICONSET" <<'SWIFT'
 import AppKit
 import Foundation
 
-let svgURL = URL(fileURLWithPath: CommandLine.arguments[1])
+let sourceURL = URL(fileURLWithPath: CommandLine.arguments[1])
 let output = URL(fileURLWithPath: CommandLine.arguments[2])
-guard let image = NSImage(contentsOf: svgURL) else {
-    fatalError("Could not load SVG: \(svgURL.path)")
+guard let image = NSImage(contentsOf: sourceURL) else {
+    fatalError("Could not load icon source: \(sourceURL.path)")
 }
+let isRaster = sourceURL.pathExtension.lowercased() != "svg"
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let pixels = size * scale
@@ -29,8 +35,43 @@ for size in [16, 32, 128, 256, 512] {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
-                   from: .zero, operation: .copy, fraction: 1)
+        let canvas = CGFloat(pixels)
+        if isRaster {
+            let side = canvas * 0.824
+            let inset = (canvas - side) / 2.0
+            let rect = NSRect(x: inset, y: inset, width: side, height: side)
+            let radius = side * 0.225
+            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+            if canvas >= 32 {
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.42)
+                shadow.shadowOffset = NSSize(width: 0, height: -canvas * 0.02)
+                shadow.shadowBlurRadius = canvas * 0.035
+                shadow.set()
+                NSColor(calibratedRed: 0.03, green: 0.04, blue: 0.06, alpha: 1.0).setFill()
+                path.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+
+            if canvas >= 32 {
+                let rimInset = max(0.75, canvas * 0.0025)
+                let rimRect = rect.insetBy(dx: rimInset / 2.0, dy: rimInset / 2.0)
+                let rimPath = NSBezierPath(roundedRect: rimRect, xRadius: radius - rimInset / 2.0, yRadius: radius - rimInset / 2.0)
+                rimPath.lineWidth = rimInset
+                NSColor(calibratedRed: 0.43, green: 0.84, blue: 1.0, alpha: 0.28).setStroke()
+                rimPath.stroke()
+            }
+        } else {
+            image.draw(in: NSRect(x: 0, y: 0, width: canvas, height: canvas),
+                       from: .zero, operation: .copy, fraction: 1)
+        }
         NSGraphicsContext.restoreGraphicsState()
         let suffix = scale == 1 ? "" : "@2x"
         let url = output.appendingPathComponent("icon_\(size)x\(size)\(suffix).png")
@@ -77,4 +118,3 @@ SWIFT
 
 /usr/bin/iconutil -c icns "$ICONSET" -o "$ROOT/resources/DooTube.icns"
 /usr/bin/sips -s format png -z 512 512 "$ICONSET/icon_512x512.png" --out "$ROOT/resources/icon/preview-512.png" >/dev/null
-

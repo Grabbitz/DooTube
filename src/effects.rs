@@ -33,12 +33,12 @@ impl AppDelegate {
         let source = self.accent_source();
         *self.ivars().accent_source.borrow_mut() = source.clone();
         let Some(url) = source else {
-            self.apply_accent(cinema_bar::TEAL);
+            self.apply_accent(cinema_bar::BRAND_CYAN);
             return;
         };
         let cached = self.ivars().accents.borrow().get(&url).copied();
         match cached {
-            Some(accent) => self.apply_accent(accent.unwrap_or(cinema_bar::TEAL)),
+            Some(accent) => self.apply_accent(accent.unwrap_or(cinema_bar::BRAND_CYAN)),
             // ponytail: a repeat request may start before the first returns; both are tiny.
             None => load_image(url, AppDelegate::on_accent_image),
         }
@@ -52,7 +52,7 @@ impl AppDelegate {
             .borrow_mut()
             .insert(url.to_owned(), accent);
         if self.ivars().accent_source.borrow().as_deref() == Some(url) {
-            self.apply_accent(accent.unwrap_or(cinema_bar::TEAL));
+            self.apply_accent(accent.unwrap_or(cinema_bar::BRAND_CYAN));
         }
     }
 
@@ -61,8 +61,15 @@ impl AppDelegate {
         if let Some(bar) = ivars.bar.get() {
             bar.set_accent(rgb);
         }
+        let border = motion::color(rgb, 0.38);
         if let Some(panel) = ivars.queue_panel.get() {
-            panel.setBorderColor(&motion::color(rgb, 0.35));
+            panel.setBorderColor(&border);
+        }
+        if let Some(panel) = ivars.bookmarks_panel.get() {
+            panel.drawer.setBorderColor(&border);
+        }
+        if let Some(panel) = ivars.lyrics_panel.get() {
+            panel.drawer.setBorderColor(&border);
         }
         self.tint_mini_player(rgb);
     }
