@@ -260,6 +260,49 @@ pub(crate) fn all() -> Vec<Bookmark> {
     saved().unwrap_or_default()
 }
 
+pub(crate) fn replace_all(bookmarks: &[Bookmark]) {
+    store_bookmarks(bookmarks);
+}
+
+pub(crate) fn validate_backup(value: &serde_json::Value) -> Result<Vec<Bookmark>, String> {
+    let items = value.as_array().ok_or("Invalid bookmarks backup")?;
+    if items.len() > 2000 {
+        return Err("Too many bookmarks in backup".into());
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let obj = item.as_object().ok_or("Invalid bookmark entry")?;
+        if obj.len() != 2 {
+            return Err("Invalid bookmark entry".into());
+        }
+        let name = obj
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control)
+            })
+            .ok_or("Invalid bookmark name")?;
+        let raw_url = obj
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("Invalid bookmark URL")?;
+        let parsed = Url::parse(raw_url).map_err(|_| "Invalid bookmark URL")?;
+        if !is_supported_youtube_url(&parsed)
+            || is_music_url(&parsed)
+            || parsed.path() != "/watch"
+            || bookmark_video_and_seconds(raw_url).is_none()
+        {
+            return Err("Invalid bookmark URL".into());
+        }
+        out.push(Bookmark {
+            name: name.to_owned(),
+            url: raw_url.to_owned(),
+        });
+    }
+    Ok(out)
+}
+
 pub(crate) fn remove_at(index: usize) -> bool {
     let Ok(mut bookmarks) = saved() else {
         return false;

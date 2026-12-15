@@ -5,64 +5,111 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, ffi::c_void, ptr};
 
 const DATA: &str = "PowerPreferences";
-const SERVICE: &[u8] = b"DooTube Power Controls";
+const SERVICE: &str = "DooTube Power Controls";
+const UTF8_ENCODING: u32 = 0x0800_0100;
+const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
-    fn SecKeychainFindGenericPassword(
-        keychain: *const c_void,
-        service_len: u32,
-        service: *const u8,
-        account_len: u32,
-        account: *const u8,
-        length: *mut u32,
-        data: *mut *mut c_void,
-        item: *mut *mut c_void,
-    ) -> i32;
-    fn SecKeychainAddGenericPassword(
-        keychain: *const c_void,
-        service_len: u32,
-        service: *const u8,
-        account_len: u32,
-        account: *const u8,
-        length: u32,
-        data: *const u8,
-        item: *mut *mut c_void,
-    ) -> i32;
-    fn SecKeychainItemModifyAttributesAndData(
-        item: *mut c_void,
-        attrs: *const c_void,
-        length: u32,
-        data: *const u8,
-    ) -> i32;
-    fn SecKeychainItemFreeContent(attrs: *mut c_void, data: *mut c_void) -> i32;
-    fn SecKeychainItemDelete(item: *mut c_void) -> i32;
+    static kSecClass: *const c_void;
+    static kSecClassGenericPassword: *const c_void;
+    static kSecAttrService: *const c_void;
+    static kSecAttrAccount: *const c_void;
+    static kSecValueData: *const c_void;
+    static kSecReturnData: *const c_void;
+    static kSecMatchLimit: *const c_void;
+    static kSecMatchLimitOne: *const c_void;
+    fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
+    fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
+    fn SecItemUpdate(query: *const c_void, attributes_to_update: *const c_void) -> i32;
+    fn SecItemDelete(query: *const c_void) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
     fn CFRelease(value: *const c_void);
+    fn CFStringCreateWithBytes(
+        alloc: *const c_void,
+        bytes: *const u8,
+        num_bytes: isize,
+        encoding: u32,
+        is_external_representation: u8,
+    ) -> *const c_void;
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+    fn CFDataGetLength(the_data: *const c_void) -> isize;
+    fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *const c_void;
+}
+
+struct CfRef(*const c_void);
+impl Drop for CfRef {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+fn cf_str(text: &str) -> CfRef {
+    let ptr = unsafe {
+        CFStringCreateWithBytes(
+            ptr::null(),
+            text.as_ptr(),
+            text.len() as isize,
+            UTF8_ENCODING,
+            0,
+        )
+    };
+    CfRef(ptr)
+}
+
+fn cf_data(bytes: &[u8]) -> CfRef {
+    CfRef(unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as isize) })
+}
+
+fn cf_dict(pairs: &[(*const c_void, *const c_void)]) -> CfRef {
+    let keys: Vec<*const c_void> = pairs.iter().map(|(k, _)| *k).collect();
+    let values: Vec<*const c_void> = pairs.iter().map(|(_, v)| *v).collect();
+    let ptr = unsafe {
+        CFDictionaryCreate(
+            ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            pairs.len() as isize,
+            (&raw const kCFTypeDictionaryKeyCallBacks).cast(),
+            (&raw const kCFTypeDictionaryValueCallBacks).cast(),
+        )
+    };
+    CfRef(ptr)
 }
 
 fn has_secret_item(account: &str) -> bool {
-    let mut item = ptr::null_mut();
-    let status = unsafe {
-        SecKeychainFindGenericPassword(
-            ptr::null(),
-            SERVICE.len() as u32,
-            SERVICE.as_ptr(),
-            account.len() as u32,
-            account.as_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut item,
-        )
-    };
-    if status == 0 && !item.is_null() {
-        unsafe { CFRelease(item) };
-        true
-    } else {
-        false
+    let service = cf_str(SERVICE);
+    let account = cf_str(account);
+    if service.0.is_null() || account.0.is_null() {
+        return false;
     }
+    let query = unsafe {
+        cf_dict(&[
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, service.0),
+            (kSecAttrAccount, account.0),
+            (kSecMatchLimit, kSecMatchLimitOne),
+        ])
+    };
+    if query.0.is_null() {
+        return false;
+    }
+    unsafe { SecItemCopyMatching(query.0, ptr::null_mut()) == 0 }
 }
 pub(crate) fn has_secret(field: &str) -> bool {
     match field {
@@ -72,86 +119,84 @@ pub(crate) fn has_secret(field: &str) -> bool {
     }
 }
 fn secret(account: &str) -> String {
-    let mut data = ptr::null_mut();
-    let mut len = 0;
-    let status = unsafe {
-        SecKeychainFindGenericPassword(
-            ptr::null(),
-            SERVICE.len() as u32,
-            SERVICE.as_ptr(),
-            account.len() as u32,
-            account.as_ptr(),
-            &mut len,
-            &mut data,
-            ptr::null_mut(),
-        )
-    };
-    if status != 0 {
+    let service = cf_str(SERVICE);
+    let account = cf_str(account);
+    if service.0.is_null() || account.0.is_null() {
         return String::new();
     }
-    let result = if len == 0 {
-        String::new()
-    } else {
-        String::from_utf8_lossy(unsafe {
-            std::slice::from_raw_parts(data.cast::<u8>(), len as usize)
-        })
-        .into_owned()
+    let query = unsafe {
+        cf_dict(&[
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, service.0),
+            (kSecAttrAccount, account.0),
+            (kSecReturnData, kCFBooleanTrue),
+            (kSecMatchLimit, kSecMatchLimitOne),
+        ])
     };
-    unsafe {
-        SecKeychainItemFreeContent(ptr::null_mut(), data);
+    if query.0.is_null() {
+        return String::new();
     }
-    result
+    let mut out = ptr::null();
+    let status = unsafe { SecItemCopyMatching(query.0, &mut out) };
+    let data = CfRef(out);
+    if status != 0 || data.0.is_null() {
+        return String::new();
+    }
+    let len = unsafe { CFDataGetLength(data.0) };
+    if len <= 0 {
+        return String::new();
+    }
+    let ptr = unsafe { CFDataGetBytePtr(data.0) };
+    if ptr.is_null() {
+        return String::new();
+    }
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len as usize) }).into_owned()
 }
 fn set_secret(account: &str, value: &str) -> Result<(), String> {
-    let mut item = ptr::null_mut();
-    let found = unsafe {
-        SecKeychainFindGenericPassword(
-            ptr::null(),
-            SERVICE.len() as u32,
-            SERVICE.as_ptr(),
-            account.len() as u32,
-            account.as_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut item,
-        )
+    let service = cf_str(SERVICE);
+    let account = cf_str(account);
+    if service.0.is_null() || account.0.is_null() {
+        return Err("Keychain string allocation failed".into());
+    }
+    let query = unsafe {
+        cf_dict(&[
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, service.0),
+            (kSecAttrAccount, account.0),
+        ])
     };
-    let status = if found == 0 {
-        let status = unsafe {
-            if value.is_empty() {
-                SecKeychainItemDelete(item)
-            } else {
-                SecKeychainItemModifyAttributesAndData(
-                    item,
-                    ptr::null(),
-                    value.len() as u32,
-                    value.as_ptr(),
-                )
-            }
-        };
-        unsafe {
-            CFRelease(item);
-        }
-        status
-    } else if found == -25300 {
-        if value.is_empty() {
-            0
-        } else {
-            unsafe {
-                SecKeychainAddGenericPassword(
-                    ptr::null(),
-                    SERVICE.len() as u32,
-                    SERVICE.as_ptr(),
-                    account.len() as u32,
-                    account.as_ptr(),
-                    value.len() as u32,
-                    value.as_ptr(),
-                    ptr::null_mut(),
-                )
-            }
-        }
+    if query.0.is_null() {
+        return Err("Keychain query allocation failed".into());
+    }
+    let status = if value.is_empty() {
+        let s = unsafe { SecItemDelete(query.0) };
+        if s == ERR_SEC_ITEM_NOT_FOUND { 0 } else { s }
     } else {
-        found
+        let data = cf_data(value.as_bytes());
+        if data.0.is_null() {
+            return Err("Keychain data allocation failed".into());
+        }
+        let update = unsafe { cf_dict(&[(kSecValueData, data.0)]) };
+        if update.0.is_null() {
+            return Err("Keychain update allocation failed".into());
+        }
+        let s = unsafe { SecItemUpdate(query.0, update.0) };
+        if s == ERR_SEC_ITEM_NOT_FOUND {
+            let attrs = unsafe {
+                cf_dict(&[
+                    (kSecClass, kSecClassGenericPassword),
+                    (kSecAttrService, service.0),
+                    (kSecAttrAccount, account.0),
+                    (kSecValueData, data.0),
+                ])
+            };
+            if attrs.0.is_null() {
+                return Err("Keychain attributes allocation failed".into());
+            }
+            unsafe { SecItemAdd(attrs.0, ptr::null_mut()) }
+        } else {
+            s
+        }
     };
     if status == 0 {
         Ok(())
@@ -438,10 +483,58 @@ pub(crate) fn field_value(name: &str) -> String {
     }
 }
 
+type ParsedBackup = (
+    Option<Vec<bookmarks::Bookmark>>,
+    Option<Vec<music_pins::MusicPin>>,
+);
+
+fn validate_backup(backup: &Value) -> Result<ParsedBackup, String> {
+    if backup.get("format").and_then(Value::as_str) != Some("dootube.power-settings") {
+        return Err("Not a DooTube settings backup".into());
+    }
+    let version = backup.get("version").and_then(Value::as_u64);
+    let expected_len = match version {
+        Some(1) => 4,
+        Some(2) => 6,
+        _ => return Err("Unsupported settings backup version".into()),
+    };
+    if backup.as_object().is_none_or(|o| o.len() != expected_len) {
+        return Err("Not a DooTube settings backup".into());
+    }
+    let data = backup.get("settings").ok_or("Missing settings")?;
+    let native = backup.get("native").ok_or("Missing native settings")?;
+    validate(data)?;
+    settings::validate_native(native)?;
+    if data
+        .as_object()
+        .is_none_or(|o| o.len() != public().as_object().unwrap().len())
+    {
+        return Err("Incomplete settings backup".into());
+    }
+    if data.get("hideShorts") != native.get(settings::HIDE_SHORTS) {
+        return Err("Inconsistent Shorts setting".into());
+    }
+    if version == Some(2) {
+        let bm = bookmarks::validate_backup(backup.get("bookmarks").ok_or("Missing bookmarks")?)?;
+        let pins =
+            music_pins::validate_backup(backup.get("musicPins").ok_or("Missing Music Pins")?)?;
+        Ok((Some(bm), Some(pins)))
+    } else {
+        Ok((None, None))
+    }
+}
+
 impl AppDelegate {
     pub(crate) fn export_power_settings(&self) {
         use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
-        let backup = json!({"format":"dootube.power-settings", "version":1, "settings":public(), "native":settings::backup_native()});
+        let backup = json!({
+            "format": "dootube.power-settings",
+            "version": 2,
+            "settings": public(),
+            "native": settings::backup_native(),
+            "bookmarks": bookmarks::all(),
+            "musicPins": music_pins::saved().unwrap_or_default(),
+        });
         let panel = NSSavePanel::savePanel(self.mtm());
         panel.setNameFieldStringValue(ns_string!("DooTube Settings.json"));
         if panel.runModal() != NSModalResponseOK {
@@ -472,33 +565,22 @@ impl AppDelegate {
             .map_err(|e| e.to_string())
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()))
             .and_then(|backup| {
-                if backup.get("format").and_then(Value::as_str) != Some("dootube.power-settings")
-                    || backup.get("version").and_then(Value::as_u64) != Some(1)
-                    || backup.as_object().is_none_or(|o| o.len() != 4)
-                {
-                    return Err("Not a DooTube settings backup".into());
+                let (bm, pins) = validate_backup(&backup)?;
+                apply_patch(&backup["settings"])?;
+                self.restore_native_settings(&backup["native"]);
+                if let Some(bm) = bm {
+                    bookmarks::replace_all(&bm);
                 }
-                let data = backup.get("settings").ok_or("Missing settings")?;
-                let native = backup.get("native").ok_or("Missing native settings")?;
-                validate(data)?;
-                settings::validate_native(native)?;
-                if data
-                    .as_object()
-                    .is_none_or(|o| o.len() != public().as_object().unwrap().len())
-                {
-                    return Err("Incomplete settings backup".into());
+                if let Some(pins) = pins {
+                    music_pins::replace_all(&pins);
                 }
-                if data.get("hideShorts") != native.get(settings::HIDE_SHORTS) {
-                    return Err("Inconsistent Shorts setting".into());
-                }
-                apply_patch(data)?;
-                self.restore_native_settings(native);
                 Ok(())
             });
         match result {
             Ok(()) => {
                 self.apply_page_prefs();
                 self.refresh_settings();
+                self.refresh_bookmarks_panel();
                 self.show_notice("Imported your settings.");
             }
             Err(e) => self.show_notice(&format!("Couldn't import settings: {e}")),
@@ -533,5 +615,44 @@ mod tests {
         );
         assert!(validate(&json!({"folders":[{"name":"News","channels":["https://evil.test"]}],"activeFolder":"News"})).is_err());
         assert!(validate(&json!({"folders":[],"activeFolder":"missing"})).is_err());
+    }
+    #[test]
+    fn validates_v1_and_v2_backups_with_bookmarks_and_pins() {
+        let mut settings_obj = public();
+        settings_obj["hideShorts"] = json!(true);
+        let mut native_obj = settings::backup_native();
+        native_obj[settings::HIDE_SHORTS] = json!(true);
+        let v1 = json!({
+            "format": "dootube.power-settings",
+            "version": 1,
+            "settings": settings_obj,
+            "native": native_obj,
+        });
+        assert_eq!(validate_backup(&v1).unwrap(), (None, None));
+
+        let v2 = json!({
+            "format": "dootube.power-settings",
+            "version": 2,
+            "settings": settings_obj,
+            "native": native_obj,
+            "bookmarks": [{"name": "Intro", "url": "https://www.youtube.com/watch?v=abcDe1234-_&t=12s"}],
+            "musicPins": [{"title": "Mix", "url": "https://music.youtube.com/playlist?list=PL123&si=strip"}],
+        });
+        let (bm, pins) = validate_backup(&v2).unwrap();
+        assert_eq!(bm.unwrap().len(), 1);
+        assert_eq!(
+            pins.unwrap()[0].url,
+            "https://music.youtube.com/playlist?list=PL123"
+        );
+
+        let bad_bm = json!({
+            "format": "dootube.power-settings",
+            "version": 2,
+            "settings": settings_obj,
+            "native": native_obj,
+            "bookmarks": [{"name": "Bad", "url": "https://evil.example/watch?v=abc"}],
+            "musicPins": [],
+        });
+        assert!(validate_backup(&bad_bm).is_err());
     }
 }

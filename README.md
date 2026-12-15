@@ -6,7 +6,7 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 ## YouTube tools in the Mac app
 
-Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTube Music keeps its own interface. **File → Export Tool Settings… / Import Tool Settings…** transfers preferences and subscription folders as JSON, without credentials.
+Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTube Music keeps its own interface. **File → Export Tool Settings… / Import Tool Settings…** transfers preferences, subscription folders, timestamp bookmarks, and Music Pins as JSON, without credentials.
 
 - **Feed:** hide Shorts (including the guide entry), hide watched videos at a chosen percentage, or hide Home, recommendations, comments and end screens independently. Clean search filters discovery shelves; **Newest videos** uses YouTube’s upload-date sort.
 - **Subscriptions:** enable folders to create groups on Subscriptions or the channel list. Assign channels and select a folder to filter the feed. Grouping is local; it does not change your subscriptions.

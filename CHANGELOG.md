@@ -10,6 +10,7 @@
 - **Audio-Only / Podcast Mode (`⌥⌘A`):** collapses the YouTube watch video stage to a compact audio strip and lets the floating Mini Player control and seek YouTube audio in the background.
 - **YouTube Music Lyrics drawer (`⌃⌘L`):** reads and tracks the active song's official YouTube Music lyrics with live search, a Mini Player lyrics button, and `⌘K` lyric line search.
 - **Homebrew Cask packaging:** added `Casks/dootube.rb` and `--update-cask` support in `scripts/make-dmg.sh`.
+- **Backups, CI & Keychain hardening:** `Export/Import Tool Settings…` (v2 backup, backward-compatible with v1) now includes Timestamp Bookmarks and Music Pins; GitHub Actions CI runs `node --test tests/power/*.test.cjs`; Keychain storage uses modern `SecItem*` APIs.
 - **Fixes from 0.9.0:** trimmed summary endpoint/model/client ID inputs and synced `endpoint` checks; added OAuth connect cancellation in Playlist tools; validated Subscription folder names by character count rather than UTF-8 bytes and rolled back failed saves; kept active Settings text edits from resetting and showed Keychain save status; synced menu speed shortcuts with Remember Playback Speed; added locale-agnostic transcript button lookup, ad-seek guard, Thai watched badge support, VOD timestamp bookmarking, and cleared stale Continue Listening auto-play on manual Music navigation.
 
 ## 0.9.0 — 2026-12-15

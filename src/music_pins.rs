@@ -12,7 +12,7 @@ const TITLE_SCRIPT: &str = r#"Array.from(document.querySelectorAll(
     )).find(title => title.getClientRects().length && title.textContent.trim())
       ?.textContent.trim() || ''"#;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct MusicPin {
     pub url: String,
     pub title: String,
@@ -54,6 +54,48 @@ pub(crate) fn saved() -> Result<Vec<MusicPin>, serde_json::Error> {
             || Ok(Vec::new()),
             |value| serde_json::from_str(&value.to_string()),
         )
+}
+
+pub(crate) fn replace_all(pins: &[MusicPin]) {
+    let data = serde_json::to_string(pins).expect("Music Pins contain only strings");
+    unsafe {
+        NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&*ns(&data)), &ns(KEY));
+    }
+}
+
+pub(crate) fn validate_backup(value: &serde_json::Value) -> Result<Vec<MusicPin>, String> {
+    let items = value.as_array().ok_or("Invalid Music Pins backup")?;
+    if items.len() > 500 {
+        return Err("Too many Music Pins in backup".into());
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let obj = item.as_object().ok_or("Invalid Music Pin entry")?;
+        if obj.len() != 2 {
+            return Err("Invalid Music Pin entry".into());
+        }
+        let title = obj
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control)
+            })
+            .ok_or("Invalid Music Pin title")?;
+        let raw_url = obj
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("Invalid Music Pin URL")?;
+        let canonical = Url::parse(raw_url)
+            .ok()
+            .and_then(|u| collection_url(&u))
+            .ok_or("Invalid Music Pin URL")?;
+        out.push(MusicPin {
+            url: canonical.to_string(),
+            title: title.to_owned(),
+        });
+    }
+    Ok(out)
 }
 
 impl MusicPin {
