@@ -46,20 +46,20 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 
 - **YouTube and Music** in separate sections (⌘1 / ⌘2). Only one plays at a time.
 - **Opens straight into YouTube** with its own feed and sidebar, like youtube.com.
-- **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, Save, PiP, Up Next, and your account. The official players remain unchanged.
+- **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, Save, PiP, section-specific quick tools (Audio-Only and Chapters & Bookmarks on YouTube; Music Lyrics on Music), Up Next, and your account—styled in an obsidian-navy, crystal-cyan, and iridescent-violet palette matching the new glass ribbon icon. The official players remain unchanged.
 - **Google sign-in** in the app. Your existing WebKit session is retained.
 - **Up Next**: save videos with ⌘S, then reorder or remove them in the drawer. Click **Undo** to restore a removed video to its place with its watch progress. **Up Next → Undo Last Removal** stays available until the next list edit or switch. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
 - **Resume where you left off**: every YouTube video starts where you stopped watching it (Controls → Resume Videos Where You Left Off).
 - **Focus Mode** (⇧⌘F): watch pages without comments, suggested videos, or end-screen cards.
 - **Video quality**: Controls → Video Quality plays every video at the quality you pick, or the best below it.
 - **Sleep timer**: Controls → Sleep Timer pauses playback after 15–60 minutes or when the current video or track ends.
-- **Mini Player** (⌃⌘M): a small floating window with Music's track and controls. While it is open, Music keeps playing when the main window is closed or hidden.
+- **Mini Player** (⌃⌘M): a small floating window with Music's track and controls—or YouTube's elapsed/duration time, −15s/+15s skips, and `1×–2×` speed toggle when Audio-Only Mode is active. While it is open, playback keeps going when the main window is closed or hidden.
 - **Continue Listening**: reopen the last track you played in YouTube Music from the Mini Player, View → Continue Listening, or ⌘K.
 - **Open links from other apps**: select a YouTube link and choose Services → Open in DooTube, run `open -a DooTube <link>`, or use `dootube://open?url=<link>` and `dootube://search?q=<text>` links.
 - **Music Pins**: press ⌘D on a YouTube Music album or playlist to pin or unpin it. Press ⌘K to find a pin by name, or search “Music Pins” for recent pins.
-- **Command palette** (⌘K): find commands, Music Pins, saved videos, and lists.
-- **Ambient accent**: toolbar highlights take their color from what you're watching or listening to.
-- **Settings** (⌘,): start section, accent color, Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide the Home logo, Back/Forward, video actions, and the Up Next count.
+- **Command palette** (⌘K): find commands, Music Pins, timestamp bookmarks, Music lyrics lines, saved videos, and lists.
+- **Ambient accent**: toolbar highlights take their color from what you're watching or listening to, falling back to Crystal Cyan (`#38C7FF`).
+- **Settings** (⌘,): start section, accent color (including Crystal Cyan and Cobalt), Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide the Home logo, Back/Forward, video actions, tool buttons (Audio-Only, Chapters, Lyrics), and the Up Next count.
 - **More playback tools** (Settings → Playback): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
@@ -94,9 +94,9 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 Requires Rust and Xcode Command Line Tools.
 
 ```sh
-./scripts/run.sh            # debug build and launch
-./scripts/install.sh --open # optimized build into /Applications
-./scripts/make-dmg.sh       # target/DooTube.dmg
+./scripts/run.sh                        # debug build and launch
+./scripts/install.sh --open             # optimized build into /Applications
+./scripts/make-dmg.sh [--update-cask]   # target/DooTube.dmg (and Casks/dootube.rb sha256)
 ```
 
 ## More
