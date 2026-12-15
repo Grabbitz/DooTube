@@ -38,6 +38,7 @@ trap '/bin/rm -rf "$STAGING"' EXIT
 /bin/rm -rf "$APP"
 /bin/mv "$STAGING/DooTube.app" "$APP"
 /usr/bin/codesign --verify --strict "$APP"
+/usr/bin/touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 printf 'Installed %s\n' "$APP"
 

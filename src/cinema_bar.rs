@@ -1,10 +1,10 @@
 use objc2::{AllocAnyThread, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent,
-    NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling,
-    NSImageSymbolConfiguration, NSLayoutConstraint, NSLayoutConstraintOrientation, NSResponder,
-    NSSearchField, NSStackView, NSTextAlignment, NSTextField, NSTrackingArea,
-    NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFont,
+    NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration,
+    NSLayoutConstraint, NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView,
+    NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
+    NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
@@ -138,7 +138,7 @@ impl CinemaBar {
 
         // The app's own icon is the brand mark and the way home.
         let home = icon_button(mtm, "play.fill", "Home");
-        if let Some(icon) = NSApplication::sharedApplication(mtm).applicationIconImage() {
+        if let Some(icon) = ui::app_icon(mtm) {
             home.setImage(Some(&ui::rounded_image(&icon, 32., 0.)));
             home.setImageScaling(NSImageScaling::ScaleNone);
         }

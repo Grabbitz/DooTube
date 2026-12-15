@@ -1477,6 +1477,9 @@ fn main() {
     let mtm = MainThreadMarker::new().expect("AppKit requires main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    if let Some(icon) = ui::bundled_app_icon() {
+        unsafe { app.setApplicationIconImage(Some(&icon)) };
+    }
     let delegate = AppDelegate::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.run();

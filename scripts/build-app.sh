@@ -35,6 +35,8 @@ VERSION="$(cargo metadata --locked --no-deps --format-version 1 \
 /usr/bin/install -m 644 "$ROOT/resources/DooTube.icns" "$APP/Contents/Resources/DooTube.icns"
 /usr/bin/install -m 644 "$ROOT/resources/Info.plist" "$APP/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+/usr/bin/plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --timestamp=none "$APP"
+/usr/bin/touch "$APP"
 printf '%s\n' "$APP"

@@ -24,6 +24,27 @@ pub fn symbol(name: &str, description: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), Some(&ns(description)))
 }
 
+/// Loads `DooTube.icns` directly from the app bundle so stale IconServices caches cannot override it.
+pub fn bundled_app_icon() -> Option<Retained<NSImage>> {
+    let exe = std::env::current_exe().ok()?;
+    let icns = exe
+        .parent()?
+        .parent()?
+        .join("Resources")
+        .join("DooTube.icns");
+    let bytes = std::fs::read(icns).ok()?;
+    NSImage::initWithData(
+        NSImage::alloc(),
+        &objc2_foundation::NSData::with_bytes(&bytes),
+    )
+}
+
+/// Returns the app icon, preferring the bundled `.icns` file over LaunchServices' cached icon.
+pub fn app_icon(mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
+    bundled_app_icon()
+        .or_else(|| objc2_app_kit::NSApplication::sharedApplication(mtm).applicationIconImage())
+}
+
 /// Clips `image` to a circle of `size` points, drawn lazily at the screen's resolution.
 pub fn circular_image(image: &NSImage, size: f64) -> Retained<NSImage> {
     let image = image.retain();
@@ -439,9 +460,7 @@ pub struct Placeholder {
 impl Placeholder {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let logo = NSImageView::new(mtm);
-        if let Some(icon) =
-            objc2_app_kit::NSApplication::sharedApplication(mtm).applicationIconImage()
-        {
+        if let Some(icon) = app_icon(mtm) {
             logo.setImage(Some(&rounded_image(&icon, 96., 0.)));
         }
         logo.setImageScaling(NSImageScaling::ScaleNone);
