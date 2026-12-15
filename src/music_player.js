@@ -92,8 +92,10 @@
     const info = currentTrackInfo();
     const { text, source, synced, activeLine } = extractLyrics();
     const resolvedStatus = text ? "ready" : status;
+    const duration = document.querySelector("ytmusic-player video, video")?.duration;
     const payload = {
       type: "lyrics",
+      duration: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0,
       videoId: info.videoId,
       title: info.title,
       artist: info.artist,
@@ -138,6 +140,7 @@
   const tabDisabled = (tab) => !tab || tab.hasAttribute("disabled") || tab.getAttribute("aria-disabled") === "true";
 
   window.__dootubeRequestLyrics = (openTab) => {
+    if (openTab) lastLyricsKey = "";
     lyricsTracked = true;
     watchLyricsContainer();
     clearTimeout(lyricsTimer);
@@ -192,7 +195,7 @@
       last = key;
       post(state);
     }
-    const trackKey = `${info.videoId}|${info.title}`;
+    const trackKey = `${info.videoId}|${info.title}|${info.artist}`;
     if (lyricsTracked && info.title && trackKey !== lastTrackForLyrics) {
       lastTrackForLyrics = trackKey;
       window.__dootubeRequestLyrics(false);

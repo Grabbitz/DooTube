@@ -8,11 +8,11 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.1](../../releases/tag/v0.10.1)
+## What's new in [0.10.3](../../releases/tag/v0.10.3)
 
-- **New app icon:** the monochrome ribbon uses a solid mark at small sizes and a glass finish at larger sizes.
-- **Simpler toolbar:** Back and Forward now sit beside the window controls. Media actions are grouped next to your account. Use **View → Home** (⇧⌘H) to return to the current section's home page.
-- **Custom colors:** open **Settings → Appearance** (⌘,), pick a swatch or enter a HEX code such as `#FF905C`, then press Return. The toolbar, drawers, Mini Player and DooTube tools follow your color. Dark shades are lightened for contrast without changing the saved value. Settings backups include your custom color.
+- **Home is back:** click the house beside Back and Forward or press ⇧⌘H to return to the home page of the current section.
+- **More Music lyrics:** turn on **Settings → Tools → Look up missing Music lyrics**. Open Lyrics (⌃⌘L) while a song plays. If YouTube Music has no lyrics, DooTube tries LRCLIB, then lyrics.ovh. Timed LRCLIB lines follow playback.
+- **Privacy:** extra lookup is off by default. When enabled, it sends the song title and artist to the services it queries while the drawer is open. DooTube compares track duration locally.
 
 ## YouTube tools in the Mac app
 
@@ -25,8 +25,10 @@ Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTu
 - **DeArrow:** opt in under **Settings → Connections** to replace clickbait titles and thumbnails using crowd-sourced DeArrow entries (4-character SHA-256 prefix lookups).
 - **Chapters, Bookmarks & Markdown export:** press **⌘B** to save a timestamp bookmark, open **View → Chapters & Bookmarks (⇧⌘B)** to jump between YouTube chapters and bookmarks or delete old bookmarks, and copy or export `.md` notes with `dootube://open?url=...&t=...s` deep links and matched transcript snippets.
 - **Audio-Only / Podcast Mode (`⌥⌘A`):** collapse the YouTube video stage into a compact audio bar and use the Mini Player (with elapsed/duration time, −15s/+15s skips, and `1×–2×` speed toggle) to control podcasts or talks even while the main window is hidden.
-- **Music Lyrics Drawer (`⌃⌘L`):** read, copy, and search the current YouTube Music song's official lyrics (with synced-line highlighting when available) in a floating drawer, jump from the Mini Player, or search lyric lines in **⌘K**.
+- **Music Lyrics Drawer (`⌃⌘L`):** read, copy, and search lyrics with synced-line highlighting when available. Open the drawer from the Mini Player or search lyric lines in **⌘K**.
 - **Player:** use **Playback** for quality or SponsorBlock and **Tools** for default speed, **Shift + < / >** in 0.1× steps, wheel volume over the player, and Return YouTube Dislike estimates.
+
+**Custom colors:** open **Settings → Appearance** (⌘,), pick a swatch or enter a HEX code such as `#FF905C`, then press Return. The toolbar, drawers, Mini Player and DooTube tools follow your color. Settings backups include your custom color.
 
 ## Download
 
@@ -56,7 +58,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 
 - **YouTube and Music** in separate sections (⌘1 / ⌘2). Only one plays at a time.
 - **Opens straight into YouTube** with its own feed and sidebar, like youtube.com.
-- **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, grouped media controls, and your account. Use the plus button to save a video to Up Next. The headphones and book open Audio-Only and Chapters & Bookmarks on YouTube; Music shows Lyrics instead. The official players remain unchanged.
+- **One slim bar** in the title bar row: Back/Forward, Home, YouTube/Music, search, grouped media controls, and your account. Click the house to return to the current section's home page. Use the plus button to save a video to Up Next. The headphones and book open Audio-Only and Chapters & Bookmarks on YouTube; Music shows Lyrics instead. The official players remain unchanged.
 - **Google sign-in** in the app. Your existing WebKit session is retained.
 - **Up Next**: save videos with ⌘S, then reorder or remove them in the drawer. Click **Undo** to restore a removed video to its place with its watch progress. **Up Next → Undo Last Removal** stays available until the next list edit or switch. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
 - **Resume where you left off**: every YouTube video starts where you stopped watching it (Controls → Resume Videos Where You Left Off).

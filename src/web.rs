@@ -273,6 +273,8 @@ pub enum PageMessage {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct LyricsReport {
+    #[serde(default)]
+    pub duration: u32,
     #[serde(default, rename = "videoId")]
     pub video_id: String,
     #[serde(default)]

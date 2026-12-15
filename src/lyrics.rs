@@ -16,6 +16,7 @@ pub(crate) struct LyricsState {
     pub status: String,
     pub synced: bool,
     pub active_line: Option<usize>,
+    times: Vec<u64>,
 }
 
 pub(crate) fn clamped_active_line(line_count: usize, active_line: Option<usize>) -> Option<usize> {
@@ -100,7 +101,7 @@ impl AppDelegate {
         refresh.setTitle(ns_string!(""));
         refresh.setImage(ui::symbol("arrow.clockwise", "Refresh Lyrics").as_deref());
         refresh.setBordered(false);
-        refresh.setToolTip(Some(ns_string!("Refresh Lyrics from YouTube Music")));
+        refresh.setToolTip(Some(ns_string!("Refresh Lyrics")));
         refresh.setTranslatesAutoresizingMaskIntoConstraints(false);
         unsafe {
             refresh.setTarget(Some(self));
@@ -351,6 +352,9 @@ impl AppDelegate {
             self.hide_suggestions();
         }
         panel.open.set(visible);
+        if !visible {
+            self.next_lyrics_generation();
+        }
         if visible {
             panel.scrim.setHidden(false);
             panel.drawer.setHidden(false);
@@ -400,19 +404,127 @@ impl AppDelegate {
         }
     }
 
+    fn next_lyrics_generation(&self) -> u64 {
+        let generation = &self.ivars().lyrics_generation;
+        let next = generation.get().wrapping_add(1);
+        generation.set(next);
+        next
+    }
+
+    pub(crate) fn reset_lyrics(&self) {
+        self.next_lyrics_generation();
+        self.ivars().lyrics.replace(LyricsState::default());
+        if self.lyrics_visible() {
+            self.refresh_lyrics_panel();
+        }
+    }
+
+    pub(crate) fn advance_lyrics(&self, seconds: f64) {
+        let position = (seconds * 1000.) as u64;
+        self.ivars().lyrics_position.set(position);
+        if !self.lyrics_visible() {
+            return;
+        }
+        let mut state = self.ivars().lyrics.borrow_mut();
+        if state.times.is_empty() {
+            return;
+        }
+        let line = state
+            .times
+            .partition_point(|&t| t <= position)
+            .checked_sub(1);
+        if line != state.active_line {
+            state.active_line = line;
+            drop(state);
+            self.refresh_lyrics_panel();
+        }
+    }
+
     pub(crate) fn on_lyrics_message(&self, report: web::LyricsReport) {
+        let ivars = self.ivars();
+        let track = ivars.track.borrow();
+        if track.title != report.title
+            || track.artist != report.artist
+            || track.video_id != report.video_id
+        {
+            return;
+        }
+        drop(track);
+        let generation = self.next_lyrics_generation();
+        let lookup = report.status == "unavailable"
+            && report.text.trim().is_empty()
+            && self.lyrics_visible()
+            && settings::flag(settings::EXTRA_LYRICS);
+        if lookup {
+            self.lookup_lyrics(
+                generation,
+                lyrics_sources::Provider::Lrclib,
+                report.title.clone(),
+                report.artist.clone(),
+                report.duration,
+            );
+        }
         let state = LyricsState {
             video_id: report.video_id,
             title: report.title,
             artist: report.artist,
             text: report.text,
             source: report.source,
-            status: report.status,
+            status: if lookup {
+                "searching".into()
+            } else {
+                report.status
+            },
+            times: vec![],
             synced: report.synced,
             active_line: report.active_line,
         };
         *self.ivars().lyrics.borrow_mut() = state;
         self.refresh_lyrics_panel();
+    }
+
+    fn lookup_lyrics(
+        &self,
+        generation: u64,
+        provider: lyrics_sources::Provider,
+        title: String,
+        artist: String,
+        duration: u32,
+    ) {
+        use lyrics_sources::Provider;
+        std::thread::spawn(move || {
+            let result = lyrics_sources::lookup(provider, &title, &artist, duration);
+            on_main(move |this| {
+                let ivars = this.ivars();
+                // Recheck consent and track identity before contacting another service.
+                if generation != ivars.lyrics_generation.get()
+                    || !this.lyrics_visible()
+                    || !settings::flag(settings::EXTRA_LYRICS)
+                {
+                    return;
+                }
+                if result.is_none() && matches!(provider, Provider::Lrclib) {
+                    this.lookup_lyrics(generation, Provider::Ovh, title, artist, duration);
+                    return;
+                }
+                let mut state = ivars.lyrics.borrow_mut();
+                if let Some(hit) = result {
+                    state.text = hit.text;
+                    state.source = hit.source.to_owned();
+                    state.synced = !hit.times.is_empty();
+                    state.active_line = hit
+                        .times
+                        .partition_point(|&t| t <= ivars.lyrics_position.get())
+                        .checked_sub(1);
+                    state.times = hit.times;
+                    state.status = "ready".into();
+                } else {
+                    state.status = "missing".into();
+                }
+                drop(state);
+                this.refresh_lyrics_panel();
+            });
+        });
     }
 
     pub(crate) fn copy_lyrics(&self) {
@@ -473,11 +585,11 @@ impl AppDelegate {
                 panel.lines_stack.setHidden(false);
                 panel.body.setHidden(true);
                 let mtm = self.mtm();
-                let active_idx = clamped_active_line(lines.len().min(300), state.active_line);
+                let active_idx = clamped_active_line(lines.len().min(1000), state.active_line);
                 let mut active_view: Option<Retained<NSTextField>> = None;
                 let highlight = cinema_bar::accent_alpha(1.);
                 let muted = NSColor::secondaryLabelColor();
-                for (idx, line) in lines.into_iter().take(300).enumerate() {
+                for (idx, line) in lines.into_iter().take(1000).enumerate() {
                     let is_active = active_idx == Some(idx);
                     let row = NSTextField::wrappingLabelWithString(&ns(&line), mtm);
                     row.setSelectable(true);
@@ -513,7 +625,11 @@ impl AppDelegate {
             panel.body.setHidden(false);
             let placeholder = match state.status.as_str() {
                 "loading" => "Loading lyrics from YouTube Music…",
-                "unavailable" => "Lyrics aren't available for this track on YouTube Music.",
+                "searching" => "Looking for lyrics on LRCLIB and lyrics.ovh…",
+                "missing" => "No lyrics found. Refresh to try again.",
+                "unavailable" => {
+                    "No lyrics from YouTube Music. Enable extra sources in Settings → Tools."
+                }
                 _ if title == "No song playing" => {
                     "Play a song in YouTube Music to view its lyrics."
                 }

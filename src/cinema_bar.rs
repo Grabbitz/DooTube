@@ -85,6 +85,7 @@ pub struct CinemaBar {
     pub root: Retained<NSBox>,
     pub back: Retained<NSButton>,
     pub forward: Retained<NSButton>,
+    pub home: Retained<NSButton>,
     pub youtube: Retained<NSButton>,
     pub music: Retained<NSButton>,
     pub save: Retained<NSButton>,
@@ -142,6 +143,8 @@ impl CinemaBar {
 
         let back = icon_button(mtm, "chevron.left", "Back");
         let forward = icon_button(mtm, "chevron.right", "Forward");
+        let home = icon_button(mtm, "house", "Home");
+        home.setToolTip(Some(&ns("Home (⇧⌘H)")));
         let nav = horizontal(mtm, 2.);
         nav.addArrangedSubview(&hover_pill(mtm, &back));
         nav.addArrangedSubview(&hover_pill(mtm, &forward));
@@ -246,6 +249,7 @@ impl CinemaBar {
         let lyrics_pill = hover_pill(mtm, &lyrics);
         let left = horizontal(mtm, 12.);
         left.addArrangedSubview(&nav);
+        left.addArrangedSubview(&hover_pill(mtm, &home));
         left.addArrangedSubview(&switch);
 
         // One quiet surface for media actions; the account stays separate.
@@ -368,6 +372,7 @@ impl CinemaBar {
             root,
             back,
             forward,
+            home,
             youtube,
             music,
             save,

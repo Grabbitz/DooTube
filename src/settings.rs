@@ -35,6 +35,7 @@ pub(crate) const LOOP: &str = "BetaLoop";
 pub(crate) const CAPTURE: &str = "BetaCaptureFrame";
 pub(crate) const GLOBAL_KEYS: &str = "BetaGlobalShortcuts";
 pub(crate) const AUDIO_ONLY: &str = "AudioOnlyMode";
+pub(crate) const EXTRA_LYRICS: &str = "ExtraMusicLyrics";
 
 pub(crate) enum Kind {
     Toggle(bool),
@@ -345,6 +346,12 @@ const FEED: &[Setting] = &[
     },
 ];
 const TOOLS: &[Setting] = &[
+    Setting {
+        key: EXTRA_LYRICS,
+        title: "Look up missing Music lyrics",
+        detail: "When Lyrics is open and YouTube Music has no lyrics, send the song title and artist to LRCLIB, then lyrics.ovh if needed.",
+        kind: Kind::Toggle(false),
+    },
     Setting {
         key: "PowerTranscript",
         title: "Transcript tools",
@@ -978,6 +985,12 @@ impl AppDelegate {
                 self.apply_page_prefs();
                 self.apply_toolbar_appearance();
                 self.update_mini_player();
+            }
+            EXTRA_LYRICS => {
+                self.reset_lyrics();
+                if self.lyrics_visible() {
+                    self.request_music_lyrics(true);
+                }
             }
             CHECK_UPDATES => self.sync_update_checks(),
             MUSIC_MENU_BAR => self.update_music_status_item(),

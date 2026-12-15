@@ -46,7 +46,7 @@ If the SPA request leaves the original URL unchanged after three seconds, auto-n
 
 No-argument launch opens YouTube's own home page in the YouTube section. A startup search/link opens its official provider directly.
 
-The native toolbar is a 52-point row with Back/Forward and the YouTube/Music switch on the left, search in the center, and a group of media actions beside Account on the right. The group contains Save, PiP, Audio-Only and Chapters & Bookmarks (Lyrics instead on Music), and Up Next. The current section, focused search field, and Music playback bars use the selected accent. Save is disabled away from a video and changes from a plus to a checkmark when saved. On reveal, a provider still attached to the main container is sized to its current bounds. A provider moved to the fullscreen stage retains the stage's geometry.
+The native toolbar is a 52-point row with Back/Forward, Home and the YouTube/Music switch on the left, search in the center, and a group of media actions beside Account on the right. The group contains Save, PiP, Audio-Only and Chapters & Bookmarks (Lyrics instead on Music), and Up Next. The current section, focused search field, and Music playback bars use the selected accent. Save is disabled away from a video and changes from a plus to a checkmark when saved. On reveal, a provider still attached to the main container is sized to its current bounds. A provider moved to the fullscreen stage retains the stage's geometry.
 
 Appearance applies toolbar spacing and visibility changes immediately. Compact spacing preserves control sizes. Hidden controls remain available in the app menus and command palette.
 
@@ -69,6 +69,7 @@ Besides the YouTube, YouTube Music, and Google sign-in pages, DooTube itself con
 
 - `i.ytimg.com` and Google image hosts, for Up Next thumbnails, artwork, account photos, and the ambient accent color, which is computed on the Mac from those images.
 - `suggestqueries.google.com`, with the text typed in the search field, for suggestions.
+- Optional Music lyrics fallback sends title and artist to `lrclib.net`, then `api.lyrics.ovh` on a miss. Duration is compared locally. Results are kept in memory for the current song.
 - GitHub Releases hosts the signed Sparkle feed and DMG. Settings → General controls daily checks. DooTube → Check for Updates… checks manually. Sparkle verifies the signed feed and the download before extraction, then installs and relaunches with user confirmation.
 - `sponsor.ajay.app`, only with Settings → Playback → Skip sponsor segments on: for each video that starts playing, the first four hex digits of the SHA-256 of its ID. The service replies with segments for every video sharing that prefix, and the app picks the one being watched, so the service does not learn which video it is.
 

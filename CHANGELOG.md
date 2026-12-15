@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.3 — 2026-12-15
+
+- Click the house beside Back and Forward to go home in YouTube or Music.
+- Turn on Settings → Tools → Look up missing Music lyrics to try LRCLIB, then lyrics.ovh, when YouTube Music has no lyrics. Timed LRCLIB lines follow playback.
+- Extra lookup is off by default. When enabled, it sends the song title and artist to the services it queries while the Lyrics drawer is open.
+
 ## 0.10.2 — 2026-12-15
 
 - Check for updates, read release notes, install and relaunch directly from DooTube with Sparkle. Daily checks are optional.

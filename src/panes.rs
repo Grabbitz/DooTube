@@ -95,6 +95,14 @@ impl AppDelegate {
             load_image(url, AppDelegate::on_artwork);
         }
         let title = track.title.clone();
+        let changed = {
+            let old = ivars.track.borrow();
+            old.video_id != track.video_id || old.title != track.title || old.artist != track.artist
+        };
+        if changed {
+            self.reset_lyrics();
+            ivars.lyrics_position.set(0);
+        }
         *ivars.track.borrow_mut() = track;
         self.update_now_playing();
         self.update_accent();

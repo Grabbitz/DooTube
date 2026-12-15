@@ -9,6 +9,7 @@ mod google_domains;
 mod lifecycle;
 mod lists;
 mod lyrics;
+mod lyrics_sources;
 mod mini_player;
 mod motion;
 mod music_pins;
@@ -207,6 +208,8 @@ struct AppIvars {
     youtube_playback: RefCell<web::YouTubePlayback>,
     youtube_artwork: RefCell<Option<(String, Retained<NSImage>)>>,
     lyrics: RefCell<lyrics::LyricsState>,
+    lyrics_generation: Cell<u64>,
+    lyrics_position: Cell<u64>,
     now_playing: OnceCell<ui::NowPlayingCard>,
     music_status_item: RefCell<Option<Retained<objc2_app_kit::NSStatusItem>>>,
     /// Up Next thumbnails by URL, kept for the session; `None` while loading or after a failed
@@ -682,6 +685,7 @@ define_class!(
                 Some(PageMessage::MusicProgress { position, duration })
                     if self.mode_of(&web) == Some(Mode::Music) && is_music_main_frame(message) =>
                 {
+                    self.advance_lyrics(position);
                     self.on_music_progress(position, duration);
                 }
                 Some(PageMessage::YouTubeNowPlaying(playback))
@@ -1411,6 +1415,8 @@ impl AppDelegate {
             youtube_playback: RefCell::new(web::YouTubePlayback::default()),
             youtube_artwork: RefCell::new(None),
             lyrics: RefCell::new(lyrics::LyricsState::default()),
+            lyrics_generation: Cell::new(0),
+            lyrics_position: Cell::new(0),
             now_playing: OnceCell::new(),
             music_status_item: RefCell::new(None),
             thumbnails: RefCell::new(HashMap::new()),
