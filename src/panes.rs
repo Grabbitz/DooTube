@@ -45,6 +45,8 @@ impl AppDelegate {
             },
         );
         self.set_queue_visible(false);
+        self.set_bookmarks_visible(false);
+        self.set_lyrics_visible(false);
         if let Some(bar) = ivars.bar.get() {
             bar.set_mode(mode, true);
             let field = &bar.search;
@@ -112,6 +114,41 @@ impl AppDelegate {
         *ivars.artwork.borrow_mut() = Some((url.to_owned(), image));
         self.update_now_playing();
         self.on_accent_image(url, bytes);
+    }
+
+    pub(crate) fn on_youtube_now_playing(&self, playback: web::YouTubePlayback) {
+        let ivars = self.ivars();
+        let thumb = playback.thumbnail_url();
+        let stale = ivars
+            .youtube_artwork
+            .borrow()
+            .as_ref()
+            .is_some_and(|(url, _)| Some(url) != thumb.as_ref());
+        if stale {
+            *ivars.youtube_artwork.borrow_mut() = None;
+        }
+        if let Some(url) = thumb
+            && ivars.youtube_artwork.borrow().is_none()
+        {
+            load_image(url, AppDelegate::on_youtube_artwork);
+        }
+        let (position, duration) = (playback.position, playback.duration);
+        *ivars.youtube_playback.borrow_mut() = playback;
+        self.update_mini_player();
+        self.on_youtube_progress(position, duration);
+    }
+
+    pub(crate) fn on_youtube_artwork(&self, url: &str, bytes: Vec<u8>) {
+        let ivars = self.ivars();
+        if ivars.youtube_playback.borrow().thumbnail_url().as_deref() != Some(url) {
+            return;
+        }
+        let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes))
+        else {
+            return;
+        };
+        *ivars.youtube_artwork.borrow_mut() = Some((url.to_owned(), image));
+        self.update_mini_player();
     }
 
     /// The sidebar card shows what Music is playing while the YouTube section is shown; in the
@@ -312,6 +349,14 @@ impl AppDelegate {
                 .and_then(|result| result.downcast_ref::<NSNumber>())
                 .map_or(0., |rate| rate.doubleValue());
             if rate > 0. {
+                if this.ivars().mode.get() == Mode::YouTube
+                    && power_prefs::speed_enabled()
+                    && let Some(youtube) = this.pane(Mode::YouTube)
+                    && power_prefs::set_number("speed", serde_json::json!(rate)).is_ok()
+                {
+                    power::update(&youtube.web, this.mtm());
+                    this.refresh_settings();
+                }
                 this.show_notice(&format!("Speed {rate}×"));
             } else {
                 this.show_notice("Open a video to change its speed.");

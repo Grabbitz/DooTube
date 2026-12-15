@@ -679,15 +679,27 @@ pub fn dootube_link_input(link: &str) -> Option<String> {
     if let Ok(url) = Url::parse(&format!("dootube://{rest}"))
         && matches!(url.host_str(), Some("open" | "search"))
     {
-        let key = if url.host_str() == Some("open") {
-            "url"
-        } else {
-            "q"
-        };
-        return url
+        if url.host_str() == Some("search") {
+            return url
+                .query_pairs()
+                .find(|(name, _)| name == "q")
+                .map(|(_, value)| value.into_owned());
+        }
+        let target = url
             .query_pairs()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.into_owned());
+            .find(|(name, _)| name == "url")
+            .map(|(_, value)| value.into_owned())?;
+        if let Some((_, time)) = url.query_pairs().find(|(name, _)| name == "t")
+            && !time.is_empty()
+            && let Ok(mut parsed) = Url::parse(&target)
+            && !parsed
+                .query_pairs()
+                .any(|(name, _)| name == "t" || name == "start")
+        {
+            parsed.query_pairs_mut().append_pair("t", &time);
+            return Some(parsed.to_string());
+        }
+        return Some(target);
     }
     Some(rest.to_owned())
 }
@@ -870,6 +882,13 @@ mod tests {
         assert_eq!(
             dootube_link_input("dootube://open?url=https%3A%2F%2Fyoutu.be%2Fabc").as_deref(),
             Some("https://youtu.be/abc")
+        );
+        assert_eq!(
+            dootube_link_input(
+                "dootube://open?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc&t=123s"
+            )
+            .as_deref(),
+            Some("https://www.youtube.com/watch?v=abc&t=123s")
         );
         assert_eq!(
             dootube_link_input("dootube://search?q=lo-fi+beats").as_deref(),

@@ -291,6 +291,10 @@ impl AppDelegate {
         scrim.setHidden(true);
         self.ivars().queue_panel.set(drawer).ok();
         self.ivars().queue_scrim.set(scrim).ok();
+        let bookmarks_panel = self.build_bookmarks_panel(&content, &container);
+        self.ivars().bookmarks_panel.set(bookmarks_panel).ok();
+        let lyrics_panel = self.build_lyrics_panel(&content, &container);
+        self.ivars().lyrics_panel.set(lyrics_panel).ok();
         window.setContentView(Some(&content));
 
         window.setContentMinSize(NSSize::new(820., 480.));
@@ -335,6 +339,8 @@ impl AppDelegate {
     pub(crate) fn set_queue_visible(&self, visible: bool) {
         if visible {
             self.cancel_auto_next();
+            self.set_bookmarks_visible(false);
+            self.set_lyrics_visible(false);
         }
         let ivars = self.ivars();
         let was_visible = ivars.queue_open.replace(visible);
@@ -614,6 +620,16 @@ impl AppDelegate {
                 Some(mine("Open in Browser", sel!(openBrowser:), "")),
                 Some(mine("Pin Music Page", sel!(toggleMusicPin:), "d")),
                 Some(mine("Bookmark Timestamp…", sel!(bookmarkTimestamp:), "b")),
+                Some(mine(
+                    "Copy Chapters & Bookmarks as Markdown",
+                    sel!(copyBookmarksMarkdown:),
+                    "",
+                )),
+                Some(mine(
+                    "Export Chapters & Bookmarks as Markdown…",
+                    sel!(exportBookmarksMarkdown:),
+                    "",
+                )),
                 None,
                 Some(mine("Import Lists…", sel!(importLists:), "")),
                 Some(mine("Export Lists…", sel!(exportLists:), "")),
@@ -662,6 +678,15 @@ impl AppDelegate {
                     control_command,
                 )),
                 Some(mine(
+                    "Chapters & Bookmarks",
+                    sel!(toggleBookmarksDrawer:),
+                    "B",
+                )),
+                Some(with_mods(
+                    mine("Music Lyrics", sel!(toggleLyrics:), "l"),
+                    control_command,
+                )),
+                Some(mine(
                     "Show Music in Menu Bar",
                     sel!(toggleMusicMenuBar:),
                     "",
@@ -707,6 +732,10 @@ impl AppDelegate {
                     "Resume Videos Where You Left Off",
                     sel!(toggleResume:),
                     "",
+                )),
+                Some(with_mods(
+                    mine("Audio-Only Mode", sel!(toggleAudioOnly:), "a"),
+                    option_command_early,
                 )),
                 None,
                 Some(with_mods(

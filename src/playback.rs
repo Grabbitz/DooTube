@@ -38,6 +38,7 @@ pub(crate) fn page_prefs() -> web::PagePrefs {
         sponsorblock: settings::flag(settings::SPONSORBLOCK),
         ab_loop: settings::flag(settings::LOOP),
         default_speed: power_prefs::speed_enabled(),
+        audio_only: settings::flag(settings::AUDIO_ONLY),
     }
 }
 
@@ -96,6 +97,24 @@ impl AppDelegate {
             "Focus Mode: comments and suggested videos are hidden."
         } else {
             "Focus Mode is off."
+        });
+    }
+
+    pub(crate) fn toggle_audio_only(&self) {
+        let next = !settings::flag(settings::AUDIO_ONLY);
+        settings::set_flag(settings::AUDIO_ONLY, next);
+        self.apply_page_prefs();
+        self.update_mini_player();
+        if next
+            && !self.mini_player_visible()
+            && !self.ivars().youtube_playback.borrow().video_id.is_empty()
+        {
+            self.toggle_mini_player();
+        }
+        self.show_notice(if next {
+            "Audio-Only Mode: YouTube video stage collapsed."
+        } else {
+            "Audio-Only Mode is off."
         });
     }
 

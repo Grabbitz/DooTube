@@ -55,12 +55,21 @@
       return null;
     }
 
-    function save() {
-      const snapshot = { folders: folders.map((folder) => ({ name: folder.name, channels: [...folder.channels] })), activeFolder };
+    function cloneFolders(list) {
+      return list.map((folder) => ({ name: folder.name, channels: [...folder.channels] }));
+    }
+
+    function save(previous) {
+      const snapshot = { folders: cloneFolders(folders), activeFolder };
       Promise.resolve().then(() => ctx.save(snapshot)).then(() => {
         if (error) { error.remove(); error = null; }
       }, () => {
         if (signal.aborted) return;
+        if (previous) {
+          folders = cloneFolders(previous.folders);
+          activeFolder = previous.activeFolder;
+          refresh();
+        }
         if (!error) {
           error = document.createElement('div');
           error.className = 'dt-folder-error';
@@ -195,16 +204,18 @@
       if (!event.isTrusted) return;
       const target = event.target;
       if (target === activeSelect) {
+        const previous = { folders: cloneFolders(folders), activeFolder };
         activeFolder = target.value;
         confirmingDelete = false;
-        save();
+        save(previous);
         refresh();
       } else if (target instanceof HTMLSelectElement && controls.has(target)) {
         const folder = folders.find((item) => item.name === target.value);
         if (!folder) return;
+        const previous = { folders: cloneFolders(folders), activeFolder };
         const channel = target.dataset.channel;
         folder.channels = folder.channels.includes(channel) ? folder.channels.filter((item) => item !== channel) : [...folder.channels, channel];
-        save();
+        save(previous);
         refresh();
       }
     }, { signal });
@@ -217,6 +228,7 @@
       const input = bar.querySelector('input');
       const name = input.value.trim();
       const current = folders.find((folder) => folder.name === activeFolder);
+      const previous = { folders: cloneFolders(folders), activeFolder };
       if (action === 'create' || action === 'rename') {
         if (!name) { status.textContent = 'Enter a folder name.'; return; }
         if (folders.some((folder) => folder.name.toLocaleLowerCase() === name.toLocaleLowerCase() && folder !== current)) { status.textContent = 'A folder with that name already exists.'; return; }
@@ -243,7 +255,7 @@
         activeFolder = '';
         confirmingDelete = false;
       } else return;
-      save();
+      save(previous);
       refresh();
     }, { signal });
 

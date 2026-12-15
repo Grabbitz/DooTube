@@ -161,6 +161,13 @@ impl AppDelegate {
         pane.stopped.set(false);
         // This load replaces any pending reload of a page whose web process ended.
         pane.reload_when_shown.set(false);
+        if mode == Mode::Music {
+            let requested_id = Url::parse(url).ok().and_then(|parsed| video_id(&parsed));
+            let mut pending = self.ivars().pending_music_play.borrow_mut();
+            if pending.as_deref() != requested_id.as_deref() {
+                *pending = None;
+            }
+        }
         if self.ivars().mode.get() != mode {
             self.switch_mode(mode);
         }

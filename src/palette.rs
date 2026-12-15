@@ -11,6 +11,7 @@ enum Action {
     Command(Retained<NSMenuItem>),
     Open(String),
     List(String),
+    Lyrics(String),
 }
 
 struct Entry {
@@ -266,6 +267,8 @@ impl AppDelegate {
             return;
         }
         self.set_queue_visible(false);
+        self.set_bookmarks_visible(false);
+        self.set_lyrics_visible(false);
         self.hide_suggestions();
         // Gathered before the palette takes focus, so commands validate against the page.
         let mut entries = Vec::new();
@@ -339,8 +342,45 @@ impl AppDelegate {
                 }
             }
         });
+        let lyrics_state = self.ivars().lyrics.borrow().clone();
+        if !lyrics_state.text.trim().is_empty() {
+            let song = if lyrics_state.title.is_empty() {
+                "Current Song".to_owned()
+            } else {
+                lyrics_state.title.clone()
+            };
+            entries.push(Entry {
+                title: format!("Lyrics: {song}"),
+                detail: "Music Lyrics".to_owned(),
+                symbol: "quote.bubble",
+                action: Action::Lyrics(String::new()),
+            });
+        }
         if let Some(menu) = NSApplication::sharedApplication(self.mtm()).mainMenu() {
             collect_commands(&menu, "", &mut entries);
+        }
+        if !lyrics_state.text.trim().is_empty() {
+            let song = if lyrics_state.title.is_empty() {
+                "Current Song".to_owned()
+            } else {
+                lyrics_state.title.clone()
+            };
+            let mut seen = std::collections::HashSet::new();
+            for line in lyrics_state.text.lines() {
+                let line = line.trim();
+                if line.is_empty() || !seen.insert(line.to_owned()) {
+                    continue;
+                }
+                entries.push(Entry {
+                    title: line.to_owned(),
+                    detail: format!("Lyrics · {song}"),
+                    symbol: "quote.bubble",
+                    action: Action::Lyrics(line.to_owned()),
+                });
+                if seen.len() >= 40 {
+                    break;
+                }
+            }
         }
         let Some(palette) = self.palette() else {
             return;
@@ -548,6 +588,7 @@ impl AppDelegate {
                     self.set_queue_visible(true);
                 }
             }
+            Action::Lyrics(query) => self.open_lyrics_with_query(&query),
         }
     }
 }

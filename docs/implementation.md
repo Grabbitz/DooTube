@@ -71,8 +71,10 @@ Besides the YouTube, YouTube Music, and Google sign-in pages, DooTube itself con
 - `sponsor.ajay.app`, only with Settings → Playback → Skip sponsor segments on: for each video that starts playing, the first four hex digits of the SHA-256 of its ID. The service replies with segments for every video sharing that prefix, and the app picks the one being watched, so the service does not learn which video it is.
 
 - With Return YouTube Dislike enabled: `returnyoutubedislikeapi.com` receives the current video ID to return an estimate.
-- For a confirmed transcript summary: the configured OpenAI-compatible endpoint receives the transcript, model name and optional bearer key. Redirects are not followed.
+- With DeArrow anti-clickbait enabled: `sponsor.ajay.app/api/branding/<prefix>` receives only the first four hex digits of the SHA-256 of each video ID, and `dearrow-thumb.ajay.app/api/v1/getThumbnail` serves replacement frames for matching entries.
+- For a confirmed transcript summary: the configured OpenAI-compatible endpoint (or local Ollama preset on `http://localhost:11434/v1/chat/completions`) receives the transcript, model name, optional custom system prompt, and optional bearer key. Redirects are not followed.
 - For connected playlist editing: Google’s consent page, token endpoint, and YouTube Data API. This desktop OAuth session is separate from sign-in to the website; its access token is held in memory. Google client secrets and summary API keys are stored in macOS Keychain, never in settings backups.
+- Chapters & Bookmarks (`⇧⌘B`) and the Music Lyrics Drawer (`⌃⌘L`) read chapters, transcript lines, and official Music lyrics directly from the loaded provider `WKWebView`s without additional external APIs. Audio-Only Mode (`⌥⌘A`) collapses the YouTube watch video stage in CSS and bridges playback/seek to the Mini Player.
 
 No analytics or crash reporting is sent anywhere. The app does not import another browser's cookies, history, or account data. The official sites have their own WebKit-managed website data. YouTube tools run in a separate WebKit content world on the desktop YouTube main frame, not on sign-in or Music pages.
 

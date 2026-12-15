@@ -32,12 +32,14 @@ pub(crate) const SPONSORBLOCK: &str = "BetaSponsorBlock";
 pub(crate) const LOOP: &str = "BetaLoop";
 pub(crate) const CAPTURE: &str = "BetaCaptureFrame";
 pub(crate) const GLOBAL_KEYS: &str = "BetaGlobalShortcuts";
+pub(crate) const AUDIO_ONLY: &str = "AudioOnlyMode";
 
 pub(crate) enum Kind {
     Toggle(bool),
     /// Menu titles and stored values; the first is the default.
     Choice(&'static [(&'static str, &'static str)]),
     Text(bool),
+    Button(&'static str),
 }
 
 pub(crate) struct Setting {
@@ -158,6 +160,13 @@ const PLAYBACK: &[Setting] = &[
         title: "Shortcuts that work in any app",
         detail: "⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, and ⌃⌥⌘[ goes back. Shortcuts control \
                  the section that's playing, or the open section when paused.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: AUDIO_ONLY,
+        title: "Audio-Only / Podcast Mode",
+        detail: "Collapses the video stage on YouTube watch pages and enables the compact Mini \
+                 Player for podcasts and talks (⌥⌘A).",
         kind: Kind::Toggle(false),
     },
 ];
@@ -315,6 +324,20 @@ const TOOLS: &[Setting] = &[
 ];
 const CONNECTIONS: &[Setting] = &[
     Setting {
+        key: "PowerDeArrow",
+        title: "DeArrow anti-clickbait",
+        detail: "Replaces clickbait titles and thumbnails with crowd-sourced DeArrow entries. \
+                 Only a 4-character SHA-256 prefix of each video ID is sent for title lookups.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PresetOllama",
+        title: "Local LLM preset",
+        detail: "Sets the summary endpoint to http://localhost:11434/v1/chat/completions, sets \
+                 model to llama3.2 if blank, and clears any API key.",
+        kind: Kind::Button("Use Ollama (localhost:11434)"),
+    },
+    Setting {
         key: "endpoint",
         title: "Summary endpoint",
         detail: "HTTPS chat completions URL, or HTTP on localhost. Changing it clears the API key.",
@@ -324,6 +347,24 @@ const CONNECTIONS: &[Setting] = &[
         key: "model",
         title: "Model",
         detail: "",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "PowerSummaryPromptPreset",
+        title: "Summary prompt preset",
+        detail: "Applies a template to Custom summary prompt below.",
+        kind: Kind::Choice(&[
+            ("Default", "default"),
+            ("Bullet takeaways", "bullets"),
+            ("Action items", "actions"),
+            ("Technical & code", "code"),
+            ("Custom", "custom"),
+        ]),
+    },
+    Setting {
+        key: "summaryPrompt",
+        title: "Custom summary prompt",
+        detail: "Custom instructions for transcript summaries. Leave blank for the default prompt.",
         kind: Kind::Text(false),
     },
     Setting {
@@ -407,7 +448,7 @@ pub(crate) fn backup_native() -> serde_json::Value {
         let value = match setting.kind {
             Kind::Toggle(_) => serde_json::json!(flag(setting.key)),
             Kind::Choice(_) => serde_json::json!(choice(setting.key)),
-            Kind::Text(_) => continue,
+            Kind::Text(_) | Kind::Button(_) => continue,
         };
         map.insert(setting.key.to_owned(), value);
     }
@@ -429,7 +470,7 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
                 .get(setting.key)
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|value| options.iter().any(|(_, allowed)| *allowed == value)),
-            Kind::Text(_) => false,
+            Kind::Text(_) | Kind::Button(_) => false,
         };
         if !valid {
             return Err(format!("Invalid native setting: {}", setting.key));
@@ -444,7 +485,7 @@ impl AppDelegate {
             match setting.kind {
                 Kind::Toggle(_) => set_flag(setting.key, value[setting.key].as_bool().unwrap()),
                 Kind::Choice(_) => set_choice(setting.key, value[setting.key].as_str().unwrap()),
-                Kind::Text(_) => continue,
+                Kind::Text(_) | Kind::Button(_) => continue,
             }
             self.apply_setting(setting.key);
         }
@@ -553,6 +594,19 @@ impl AppDelegate {
                         popup.into_super().into_super(),
                     )
                 }
+                Kind::Button(title) => {
+                    let button = unsafe {
+                        NSButton::buttonWithTitle_target_action(
+                            &ns(title),
+                            Some(target),
+                            Some(sel!(settingChanged:)),
+                            mtm,
+                        )
+                    };
+                    let label =
+                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                    (label.into_super().into_super(), button.into_super())
+                }
             };
             control.setIdentifier(Some(&ns(setting.key)));
             self.ivars()
@@ -626,14 +680,25 @@ impl AppDelegate {
     pub(crate) fn refresh_settings(&self) {
         for (key, control) in self.ivars().settings_controls.borrow().iter() {
             if let Some(field) = control.downcast_ref::<NSTextField>() {
-                field.setStringValue(&ns(&power_prefs::field_value(key)));
+                if field.currentEditor().is_none() {
+                    field.setStringValue(&ns(&power_prefs::field_value(key)));
+                }
+                if matches!(setting(key).map(|s| &s.kind), Some(Kind::Text(true))) {
+                    field.setPlaceholderString(Some(&ns(if power_prefs::has_secret(key) {
+                        "Saved in Keychain — enter a replacement"
+                    } else {
+                        "Not set — enter a value"
+                    })));
+                }
             } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
                 if let Some(Kind::Choice(options)) = setting(key).map(|setting| &setting.kind) {
                     let value = choice(key);
                     let index = options.iter().position(|(_, v)| *v == value).unwrap_or(0);
                     popup.selectItemAtIndex(index as NSInteger);
                 }
-            } else if let Some(checkbox) = control.downcast_ref::<NSButton>() {
+            } else if let Some(checkbox) = control.downcast_ref::<NSButton>()
+                && matches!(setting(key).map(|s| &s.kind), Some(Kind::Toggle(_)))
+            {
                 checkbox.setState(if flag(key) {
                     NSControlStateValueOn
                 } else {
@@ -665,6 +730,31 @@ impl AppDelegate {
                 self.refresh_settings();
                 return;
             }
+            if matches!(setting.kind, Kind::Text(true)) {
+                let label = if setting.key == "key" {
+                    "API key"
+                } else {
+                    "OAuth client secret"
+                };
+                self.show_notice(&if value.is_empty() {
+                    format!("Cleared {label} from Keychain.")
+                } else {
+                    format!("Saved {label} in Keychain.")
+                });
+                if let Some(window) = self.ivars().settings_window.borrow().as_ref() {
+                    window.makeFirstResponder(None);
+                }
+                field.setStringValue(ns_string!(""));
+            } else if setting.key == "summaryPrompt" {
+                set_choice(
+                    "PowerSummaryPromptPreset",
+                    if value.trim().is_empty() {
+                        "default"
+                    } else {
+                        "custom"
+                    },
+                );
+            }
         } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
             if let Kind::Choice(options) = setting.kind
                 && let Some((_, value)) = usize::try_from(popup.indexOfSelectedItem())
@@ -672,24 +762,51 @@ impl AppDelegate {
                     .and_then(|index| options.get(index))
             {
                 set_choice(setting.key, value);
+                if setting.key == "PowerSummaryPromptPreset"
+                    && let Some(prompt) = power_prefs::prompt_for_preset(value)
+                {
+                    let _ = power_prefs::set_connection_field("summaryPrompt", prompt);
+                }
+            }
+        } else if matches!(setting.kind, Kind::Button(_)) {
+            if setting.key == "PresetOllama" {
+                match power_prefs::apply_ollama_preset() {
+                    Ok(()) => {
+                        self.show_notice(
+                            "Configured Ollama local endpoint (http://localhost:11434/v1/chat/completions).",
+                        );
+                    }
+                    Err(error) => {
+                        self.show_notice(&format!("Couldn't apply preset: {error}"));
+                    }
+                }
+                self.apply_page_prefs();
+                return;
             }
         } else if let Some(checkbox) = control.downcast_ref::<NSButton>() {
             set_flag(setting.key, checkbox.state() == NSControlStateValueOn);
         }
         self.apply_setting(setting.key);
-        if !matches!(
-            setting.key,
-            RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK | LOOP
-        ) {
+        if setting.key.starts_with("Power")
+            || matches!(
+                setting.key,
+                "watchedThreshold" | "speed" | "endpoint" | "model" | "summaryPrompt" | "clientId"
+            )
+        {
             self.apply_page_prefs();
+        } else {
+            self.refresh_settings();
         }
-        self.refresh_settings();
     }
 
     /// Makes a changed setting take effect now.
     pub(crate) fn apply_setting(&self, key: &str) {
         match key {
             RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK | LOOP => self.apply_page_prefs(),
+            AUDIO_ONLY => {
+                self.apply_page_prefs();
+                self.update_mini_player();
+            }
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
             ACCENT => self.update_accent(),
@@ -749,7 +866,7 @@ mod tests {
             let value = match item.kind {
                 Kind::Toggle(default) => serde_json::json!(default),
                 Kind::Choice(options) => serde_json::json!(options[0].1),
-                Kind::Text(_) => unreachable!(),
+                Kind::Text(_) | Kind::Button(_) => unreachable!(),
             };
             values.insert(item.key.to_owned(), value);
         }

@@ -30,10 +30,21 @@
   }, true);
 
   let last = "";
-  const report = () => {
+  let lyricsTracked = false;
+  let lastLyricsKey = "";
+  let lyricsTimer = null;
+
+  const extractLyrics = () => {
+    const shelf = document.querySelector("ytmusic-section-list-renderer ytmusic-description-shelf-renderer, ytmusic-lyrics-renderer ytmusic-description-shelf-renderer");
+    const desc = shelf?.querySelector(".non-expandable.description, yt-formatted-string.description, #description");
+    const text = (desc?.textContent || "").trim();
+    const source = (shelf?.querySelector(".footer, .source")?.textContent || "").trim();
+    return { text, source };
+  };
+
+  const currentTrackInfo = () => {
     const meta = navigator.mediaSession && navigator.mediaSession.metadata;
     const media = document.querySelector("ytmusic-player video, video");
-    const playing = !!media && !media.paused && !media.ended;
     const player = meta?.title && media?.closest("#movie_player, .html5-video-player");
     let videoId = "";
     if (player && !player.matches(".ad-showing, .ad-interrupting")) {
@@ -45,19 +56,98 @@
         }
       } catch (_) {}
     }
+    return {
+      videoId,
+      title: (meta && meta.title) || "",
+      artist: (meta && meta.artist) || "",
+    };
+  };
+
+  const postLyrics = (status) => {
+    const info = currentTrackInfo();
+    const { text, source } = extractLyrics();
+    const resolvedStatus = text ? "ready" : status;
+    const payload = {
+      type: "lyrics",
+      videoId: info.videoId,
+      title: info.title,
+      artist: info.artist,
+      text,
+      source,
+      status: resolvedStatus,
+    };
+    const key = JSON.stringify(payload);
+    if (key !== lastLyricsKey) {
+      lastLyricsKey = key;
+      post(payload);
+    }
+  };
+
+  const findLyricsTab = () => {
+    const tabs = Array.from(document.querySelectorAll("ytmusic-player-page #tabsContent tp-yt-paper-tab, ytmusic-player-page tp-yt-paper-tab"));
+    return tabs.find((tab) => /lyrics|เนื้อเพลง/i.test(tab.textContent || "")) || tabs[1] || null;
+  };
+
+  const tabDisabled = (tab) => !tab || tab.hasAttribute("disabled") || tab.getAttribute("aria-disabled") === "true";
+
+  window.__dootubeRequestLyrics = (openTab) => {
+    lyricsTracked = true;
+    clearTimeout(lyricsTimer);
+    const { text } = extractLyrics();
+    if (text) {
+      postLyrics("ready");
+      return;
+    }
+    const tab = findLyricsTab();
+    if (tabDisabled(tab)) {
+      postLyrics("unavailable");
+      return;
+    }
+    if (openTab && tab.getAttribute("aria-selected") !== "true") {
+      tab.click();
+    }
+    postLyrics("loading");
+    let attempts = 0;
+    const poll = () => {
+      const found = extractLyrics();
+      if (found.text) {
+        postLyrics("ready");
+        return;
+      }
+      attempts++;
+      if (attempts >= 8 || tabDisabled(findLyricsTab())) {
+        postLyrics("unavailable");
+        return;
+      }
+      lyricsTimer = setTimeout(poll, 350);
+    };
+    lyricsTimer = setTimeout(poll, 300);
+  };
+
+  let lastTrackForLyrics = "";
+  const report = () => {
+    const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+    const media = document.querySelector("ytmusic-player video, video");
+    const playing = !!media && !media.paused && !media.ended;
+    const info = currentTrackInfo();
     const artwork = meta && meta.artwork && meta.artwork.length ? meta.artwork[meta.artwork.length - 1].src : "";
     const state = {
       type: "nowplaying",
-      title: (meta && meta.title) || "",
-      artist: (meta && meta.artist) || "",
+      title: info.title,
+      artist: info.artist,
       artwork,
       playing,
-      videoId,
+      videoId: info.videoId,
     };
     const key = JSON.stringify(state);
     if (key !== last) {
       last = key;
       post(state);
+    }
+    const trackKey = `${info.videoId}|${info.title}`;
+    if (lyricsTracked && info.title && trackKey !== lastTrackForLyrics) {
+      lastTrackForLyrics = trackKey;
+      window.__dootubeRequestLyrics(false);
     }
   };
   for (const name of ["play", "pause", "playing", "ended", "emptied", "loadedmetadata"]) {

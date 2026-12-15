@@ -6,6 +6,7 @@
     const controller = new AbortController();
     const rows = new Map();
     let running = false;
+    let connecting = false;
     let cancelled = false;
     let sourceMayHaveChanged = false;
     let pending = null;
@@ -182,7 +183,16 @@
     root.addEventListener('click', async event => {
       const action = event.target.dataset.action;
       if (!action || !event.isTrusted) return;
-      if (action === 'cancel') { cancelled = true; status.textContent = 'Stopping after the current request…'; return; }
+      if (action === 'cancel') {
+        cancelled = true;
+        if (connecting) {
+          status.textContent = 'Cancelling Google connection…';
+          api('disconnect').catch(() => {});
+        } else {
+          status.textContent = 'Stopping after the current request…';
+        }
+        return;
+      }
       if (running) return;
       if (action === 'dismiss') { pending = null; confirmation.hidden = true; return; }
       if (action === 'confirm' && !pending) return;
@@ -200,14 +210,15 @@
       pending = null;
       confirmation.hidden = true;
       running = true;
+      connecting = action === 'connect';
       cancelled = false;
-      cancelButton.disabled = action !== 'confirm';
+      cancelButton.disabled = action !== 'confirm' && action !== 'connect';
       try {
         if (action === 'connect') { await api('connect'); status.textContent = 'Google connected for this app session.'; }
         else if (action === 'disconnect') { await api('disconnect'); status.textContent = 'Disconnected locally. Google access can also be revoked in your Google account.'; }
         else if (action === 'confirm') await mutate(operation);
       } catch (error) { status.textContent = error.message || 'Playlist operation failed.'; }
-      finally { running = false; cancelButton.disabled = true; }
+      finally { running = false; connecting = false; cancelButton.disabled = true; }
     }, { signal: controller.signal });
     const cleanup = () => {
       cancelled = true;

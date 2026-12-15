@@ -12,11 +12,14 @@ impl AppDelegate {
         self.pause_media(self.mini_player_visible());
     }
 
-    pub(crate) fn pause_media(&self, keep_music: bool) {
+    pub(crate) fn pause_media(&self, keep_mini: bool) {
+        let keep_music = keep_mini;
+        let keep_youtube = keep_mini && settings::flag(settings::AUDIO_ONLY);
         for mode in Mode::ALL {
             if let Some(pane) = self.pane(mode)
                 && !pane.pip_active.get()
                 && !(keep_music && mode == Mode::Music)
+                && !(keep_youtube && mode == Mode::YouTube)
             {
                 unsafe {
                     pane.web.pauseAllMediaPlaybackWithCompletionHandler(None);

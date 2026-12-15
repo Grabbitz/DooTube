@@ -116,10 +116,12 @@
     document.documentElement.append(host);
 
     function findNativeButton() {
-      return Array.from(document.querySelectorAll('button, ytd-button-renderer')).find(element => {
-        const label = (element.getAttribute('aria-label') || element.textContent || '').trim();
-        return /^show transcript$/i.test(label);
-      });
+      const buttons = Array.from(document.querySelectorAll('button, ytd-button-renderer'));
+      return buttons.find(element => element.closest?.('ytd-video-description-transcript-section-renderer')) ||
+        buttons.find(element => {
+          const label = (element.getAttribute('aria-label') || element.textContent || '').trim();
+          return /^(show transcript|แสดงข้อความถอดเสียง|แสดงทรานสคริปต์)$/i.test(label);
+        });
     }
     function setEnabled() {
       copyPlain.disabled = !entries.length;
@@ -182,6 +184,11 @@
       if (!row || !results.contains(row) || !current()) return;
       const entry = entries[Number(row.dataset.index)];
       if (!entry) return;
+      const player = document.querySelector('#movie_player');
+      if (player && (player.classList?.contains('ad-showing') || player.classList?.contains('ad-interrupting'))) {
+        status.textContent = 'Cannot seek during an ad.';
+        return;
+      }
       const video = document.querySelector('video.html5-main-video');
       if (!video) {
         status.textContent = 'Video player is not available yet.';

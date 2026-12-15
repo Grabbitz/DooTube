@@ -11,12 +11,23 @@ Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTu
 - **Feed:** hide Shorts (including the guide entry), hide watched videos at a chosen percentage, or hide Home, recommendations, comments and end screens independently. Clean search filters discovery shelves; **Newest videos** uses YouTube’s upload-date sort.
 - **Subscriptions:** enable folders to create groups on Subscriptions or the channel list. Assign channels and select a folder to filter the feed. Grouping is local; it does not change your subscriptions.
 - **Playlists:** search or select loaded rows without connecting another account. To move, remove or reorder videos in an editable playlist, enable YouTube Data API v3 for a Google OAuth **Desktop app** client, enter its ID and secret in **Connections**, then choose **Connect Google** on the playlist. Consent opens in the system browser. Confirm the source and destination before moving; originals are removed only after all copies succeed. Google quota and playlist restrictions still apply.
-- **Transcripts:** on a watch page, open the video's transcript. Search lines, jump to a timestamp, or copy text with or without timestamps. Optional summaries send the transcript only after confirmation. Set a model and a full OpenAI-compatible chat completions URL (HTTPS, or HTTP on loopback); API keys stay in macOS Keychain.
+- **Transcripts:** on a watch page, open the video's transcript. Search lines, jump to a timestamp, or copy text with or without timestamps. Optional summaries send the transcript only after confirmation. Set a model and a full OpenAI-compatible chat completions URL (HTTPS, or HTTP on loopback), use the one-click **Ollama (localhost:11434)** preset, and pick a prompt preset or write custom instructions; API keys stay in macOS Keychain.
+- **DeArrow:** opt in under **Settings → Connections** to replace clickbait titles and thumbnails using crowd-sourced DeArrow entries (4-character SHA-256 prefix lookups).
+- **Chapters, Bookmarks & Markdown export:** press **⌘B** to save a timestamp bookmark, open **View → Chapters & Bookmarks (⇧⌘B)** to jump between YouTube chapters and bookmarks or delete old bookmarks, and copy or export `.md` notes with `dootube://open?url=...&t=...s` deep links and matched transcript snippets.
+- **Audio-Only / Podcast Mode (`⌥⌘A`):** collapse the YouTube video stage into a compact audio bar and use the Mini Player to control and seek podcasts or talks even while the main window is hidden.
+- **Music Lyrics Drawer (`⌃⌘L`):** read and search the current YouTube Music song's official lyrics in a floating drawer, jump from the Mini Player, or search lyric lines in **⌘K**.
 - **Player:** use **Playback** for quality or SponsorBlock and **Tools** for default speed, **Shift + < / >** in 0.1× steps, wheel volume over the player, and Return YouTube Dislike estimates.
 
 ## Download
 
-Get **DooTube.dmg** from the [latest release](../../releases/latest) and drag it to Applications. Requires an Apple silicon Mac with macOS 14.2 or later.
+Get **DooTube.dmg** from the [latest release](../../releases/latest) and drag it to Applications, or install via Homebrew Tap using `Casks/dootube.rb`:
+
+```sh
+brew tap Grabbitz/dootube https://github.com/Grabbitz/DooTube
+brew install --cask --no-quarantine dootube
+```
+
+Requires an Apple silicon Mac with macOS 14.2 or later.
 
 The app isn't notarized, so macOS blocks the first launch. Open System Settings → Privacy & Security and click **Open Anyway**, or run:
 
@@ -62,6 +73,9 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 | ⌘L | Search |
 | ⌘K | Command palette |
 | ⌘B | Bookmark the current YouTube timestamp. Name it, then search that name in ⌘K to reopen the video at the saved second. |
+| ⇧⌘B | Open the Chapters & Bookmarks drawer (and export Markdown notes) |
+| ⌥⌘A | Toggle Audio-Only / Podcast Mode for YouTube |
+| ⌃⌘L | Open YouTube Music Lyrics drawer |
 | ⌘, | Settings |
 | ⌘[ / ⌘] | Back / Forward |
 | ⇧⌘H | Home |

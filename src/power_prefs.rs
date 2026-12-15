@@ -43,6 +43,34 @@ unsafe extern "C" {
     fn CFRelease(value: *const c_void);
 }
 
+fn has_secret_item(account: &str) -> bool {
+    let mut item = ptr::null_mut();
+    let status = unsafe {
+        SecKeychainFindGenericPassword(
+            ptr::null(),
+            SERVICE.len() as u32,
+            SERVICE.as_ptr(),
+            account.len() as u32,
+            account.as_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut item,
+        )
+    };
+    if status == 0 && !item.is_null() {
+        unsafe { CFRelease(item) };
+        true
+    } else {
+        false
+    }
+}
+pub(crate) fn has_secret(field: &str) -> bool {
+    match field {
+        "key" => has_secret_item("api-key"),
+        "clientSecret" => has_secret_item("oauth-client-secret"),
+        _ => false,
+    }
+}
 fn secret(account: &str) -> String {
     let mut data = ptr::null_mut();
     let mut len = 0;
@@ -138,6 +166,7 @@ pub(crate) fn speed_enabled() -> bool {
 pub(crate) struct Connection {
     pub endpoint: String,
     pub model: String,
+    pub prompt: String,
     pub key: String,
     pub client_id: String,
     pub client_secret: String,
@@ -147,6 +176,11 @@ pub(crate) fn connection(kind: &str) -> Connection {
     Connection {
         endpoint: text(&data, "endpoint"),
         model: text(&data, "model"),
+        prompt: if kind == "summary" {
+            text(&data, "summaryPrompt")
+        } else {
+            String::new()
+        },
         key: if kind == "summary" {
             secret("api-key")
         } else {
@@ -197,14 +231,18 @@ const BOOLS: &[(&str, &str)] = &[
     ("speedEnabled", "PowerSpeed"),
     ("scrollVolume", "PowerScrollVolume"),
     ("dislikes", "PowerDislikes"),
+    ("dearrow", "PowerDeArrow"),
 ];
 pub(crate) fn public() -> Value {
     let data = stored();
-    let mut result = json!({"hideShorts": settings::flag(settings::HIDE_SHORTS), "watchedThreshold": data.get("watchedThreshold").cloned().unwrap_or(json!(90)), "endpoint": text(&data,"endpoint"), "model": text(&data,"model"), "folders": data.get("folders").cloned().unwrap_or(json!([])), "activeFolder": text(&data,"activeFolder"), "speed": data.get("speed").cloned().unwrap_or(json!(1)) });
+    let mut result = json!({"hideShorts": settings::flag(settings::HIDE_SHORTS), "watchedThreshold": data.get("watchedThreshold").cloned().unwrap_or(json!(90)), "endpoint": text(&data,"endpoint"), "model": text(&data,"model"), "summaryPrompt": text(&data,"summaryPrompt"), "folders": data.get("folders").cloned().unwrap_or(json!([])), "activeFolder": text(&data,"activeFolder"), "speed": data.get("speed").cloned().unwrap_or(json!(1)) });
     for (name, key) in BOOLS {
         result[*name] = json!(settings::flag(key));
     }
     result
+}
+fn allowed_prompt_char(c: char) -> bool {
+    !c.is_control() || matches!(c, '\n' | '\r' | '\t')
 }
 fn validate(value: &Value) -> Result<(), String> {
     let obj = value.as_object().ok_or("Expected a settings object")?;
@@ -214,7 +252,7 @@ fn validate(value: &Value) -> Result<(), String> {
             k if BOOLS.iter().any(|(name, _)| *name == k) => v.is_boolean(),
             "watchedThreshold" => v.as_u64().is_some_and(|n| (1..=100).contains(&n)),
             "speed" => v.as_f64().is_some_and(|n| {
-                (0.3..=4.0).contains(&n) && (n * 10.0 - (n * 10.0).round()).abs() < 1e-8
+                (0.25..=4.0).contains(&n) && (n * 20.0 - (n * 20.0).round()).abs() < 1e-8
             }),
             "endpoint" => v
                 .as_str()
@@ -222,6 +260,9 @@ fn validate(value: &Value) -> Result<(), String> {
             "model" | "activeFolder" => v
                 .as_str()
                 .is_some_and(|s| s.len() <= 256 && !s.chars().any(char::is_control)),
+            "summaryPrompt" => v
+                .as_str()
+                .is_some_and(|s| s.len() <= 4000 && s.chars().all(allowed_prompt_char)),
             "folders" => valid_folders(v),
             _ => false,
         };
@@ -244,7 +285,14 @@ fn validate(value: &Value) -> Result<(), String> {
     Ok(())
 }
 fn valid_endpoint(s: &str) -> bool {
-    if s.len() > 2048 || s.chars().any(char::is_control) {
+    if s != s.trim() || s.len() > 2048 || s.chars().any(char::is_control) {
+        return false;
+    }
+    let authority = s
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+        .unwrap_or("");
+    if authority.contains('@') {
         return false;
     }
     Url::parse(s).ok().is_some_and(|u| {
@@ -269,7 +317,14 @@ fn valid_folders(value: &Value) -> bool {
         let Some(obj) = f.as_object() else { return false; };
         if obj.len() != 2 { return false; }
         let Some(name) = f.get("name").and_then(Value::as_str) else { return false; };
-        if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) || !names.insert(name.trim().to_lowercase()) { return false; }
+        if name.trim().is_empty()
+            || name.trim().chars().count() > 128
+            || name.len() > 512
+            || name.chars().any(char::is_control)
+            || !names.insert(name.trim().to_lowercase())
+        {
+            return false;
+        }
         f.get("channels").and_then(Value::as_array).is_some_and(|channels| channels.len() <= 5000 && channels.iter().all(|c| c.as_str().is_some_and(|s| {
             if s.len() > 512 || s.chars().any(|c| c.is_whitespace() || c.is_control()) || s.contains(['?', '#']) { return false; }
             let parts: Vec<_> = s.strip_prefix('/').unwrap_or("").split('/').collect();
@@ -293,6 +348,7 @@ fn apply_patch(patch: &Value) -> Result<(), String> {
         "watchedThreshold",
         "endpoint",
         "model",
+        "summaryPrompt",
         "folders",
         "activeFolder",
         "speed",
@@ -322,17 +378,48 @@ pub(crate) fn save_page_patch(patch: &Value) -> Result<(), String> {
     }
     apply_patch(patch)
 }
+pub(crate) fn prompt_for_preset(preset: &str) -> Option<&'static str> {
+    match preset {
+        "default" => Some(""),
+        "bullets" => Some(
+            "Summarize the transcript into concise bullet takeaways with timestamps for key moments.",
+        ),
+        "actions" => Some(
+            "Extract concrete action items, decisions, and next steps from the transcript as a checklist.",
+        ),
+        "code" => Some(
+            "Summarize the technical concepts, architectures, and any code snippets or commands mentioned in the transcript.",
+        ),
+        _ => None,
+    }
+}
+pub(crate) fn apply_ollama_preset() -> Result<(), String> {
+    let current_model = text(&stored(), "model");
+    let patch = if current_model.trim().is_empty() {
+        json!({"endpoint": "http://localhost:11434/v1/chat/completions", "model": "llama3.2"})
+    } else {
+        json!({"endpoint": "http://localhost:11434/v1/chat/completions"})
+    };
+    apply_patch(&patch)?;
+    set_secret("api-key", "")
+}
 pub(crate) fn set_connection_field(field: &str, value: &str) -> Result<(), String> {
-    if value.len() > 2048 || value.chars().any(char::is_control) {
+    let max_len = if field == "summaryPrompt" { 4000 } else { 2048 };
+    let bad_chars = if field == "summaryPrompt" {
+        value.chars().any(|c| !allowed_prompt_char(c))
+    } else {
+        value.chars().any(char::is_control)
+    };
+    if value.len() > max_len || bad_chars {
         return Err("Invalid connection value".into());
     }
     match field {
         "key" => set_secret("api-key", value),
         "clientSecret" => set_secret("oauth-client-secret", value),
-        "endpoint" | "model" => apply_patch(&json!({(field): value})),
+        "endpoint" | "model" | "summaryPrompt" => apply_patch(&json!({(field): value.trim()})),
         "clientId" => {
             let mut data = stored();
-            data[field] = json!(value);
+            data[field] = json!(value.trim());
             store(&data);
             Ok(())
         }
@@ -344,7 +431,7 @@ pub(crate) fn set_number(name: &str, value: Value) -> Result<(), String> {
 }
 pub(crate) fn field_value(name: &str) -> String {
     match name {
-        "endpoint" | "model" | "clientId" => text(&stored(), name),
+        "endpoint" | "model" | "summaryPrompt" | "clientId" => text(&stored(), name),
         "key" | "clientSecret" => String::new(),
         "watchedThreshold" | "speed" => public()[name].to_string(),
         _ => String::new(),
@@ -426,13 +513,24 @@ mod tests {
     fn rejects_invalid_or_secret_fields() {
         assert!(validate(&json!({"key":"secret"})).is_err());
         assert!(validate(&json!({"speed":4.1})).is_err());
+        assert!(validate(&json!({"speed":1.25})).is_ok());
         assert!(validate(&json!({"endpoint":"http://example.com"})).is_err());
         assert!(validate(&json!({"endpoint":"https://user:pass@example.com"})).is_err());
+        assert!(validate(&json!({"endpoint":"https://@example.com"})).is_err());
+        assert!(validate(&json!({"endpoint":" https://example.com/v1 "})).is_err());
         assert!(validate(&json!({"endpoint":"http://localhost:8080/v1"})).is_ok());
     }
     #[test]
     fn rejects_bad_folders_and_selection() {
         assert!(validate(&json!({"folders":[{"name":"News","channels":["/channel/abc"]}],"activeFolder":"News"})).is_ok());
+        let thai_name = "ข่าวสารเทคโนโลยีและรายการโปรดประจำวันของฉันที่ติดตามอยู่เป็นประจำทุกสัปดาห์";
+        assert!(thai_name.len() > 128 && thai_name.chars().count() < 128);
+        assert!(
+            validate(
+                &json!({"folders":[{"name":thai_name,"channels":[]}],"activeFolder":thai_name})
+            )
+            .is_ok()
+        );
         assert!(validate(&json!({"folders":[{"name":"News","channels":["https://evil.test"]}],"activeFolder":"News"})).is_err());
         assert!(validate(&json!({"folders":[],"activeFolder":"missing"})).is_err());
     }

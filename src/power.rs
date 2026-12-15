@@ -20,6 +20,8 @@ const SOURCE: &str = concat!(
     include_str!("power/playback.js"),
     "\n",
     include_str!("power/community.js"),
+    "\n",
+    include_str!("power/dearrow.js"),
     "\nDT.start();})();"
 );
 pub(crate) fn install(controller: &WKUserContentController, mtm: MainThreadMarker) {
@@ -82,6 +84,30 @@ fn authorize(url: &Url, message: &Value, settings: &Value) -> bool {
                     Some("summary") => enabled("transcriptEnabled") && enabled("summaryEnabled"),
                     _ => enabled("dislikes"),
                 }
+        }
+        "dearrow" => {
+            enabled("dearrow")
+                && (url.path() == "/"
+                    || url.path().starts_with("/feed/")
+                    || url.path() == "/results"
+                    || url.path() == "/watch"
+                    || url.path() == "/playlist"
+                    || url.path().starts_with("/@")
+                    || url.path().starts_with("/channel/")
+                    || url.path().starts_with("/c/")
+                    || url.path().starts_with("/user/"))
+                && message["ids"].as_array().is_some_and(|ids| {
+                    !ids.is_empty()
+                        && ids.len() <= 20
+                        && ids.iter().all(|id| {
+                            id.as_str().is_some_and(|s| {
+                                s.len() == 11
+                                    && s.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+                                    })
+                            })
+                        })
+                })
         }
         kind if kind.starts_with("playlist:") => {
             enabled("playlistTools") && matches("/playlist", "list", "playlistId")
@@ -174,6 +200,11 @@ impl AppDelegate {
             }
             _ => {
                 if kind == "summary" {
+                    let transcript = message["transcript"].as_str().unwrap_or("");
+                    if transcript.trim().is_empty() || transcript.len() > 180_000 {
+                        fail("Transcript is empty or exceeds the 180,000-byte limit.");
+                        return;
+                    }
                     let Some(endpoint) = settings["endpoint"]
                         .as_str()
                         .filter(|s| !s.is_empty() && Some(*s) == message["endpoint"].as_str())
@@ -184,7 +215,7 @@ impl AppDelegate {
                     let detail = format!(
                         "Send the transcript of video {} ({} bytes) to {} using model {}?",
                         message["id"].as_str().unwrap_or(""),
-                        message["transcript"].as_str().map_or(0, str::len),
+                        transcript.len(),
                         endpoint,
                         settings["model"].as_str().unwrap_or("")
                     );
@@ -241,6 +272,16 @@ mod tests {
             &u,
             &json!({"type":"save","patch":{"endpoint":"https://elsewhere.example/"}}),
             &json!({"speedEnabled":true})
+        ));
+        assert!(authorize(
+            &u,
+            &json!({"type":"dearrow","ids":["aaaaaaaaaaa"]}),
+            &json!({"dearrow":true})
+        ));
+        assert!(!authorize(
+            &u,
+            &json!({"type":"dearrow","ids":["bad"]}),
+            &json!({"dearrow":true})
         ));
         assert!(!desktop(
             &Url::parse("https://www.youtube.com:444/watch").unwrap()

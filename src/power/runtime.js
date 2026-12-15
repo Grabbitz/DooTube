@@ -6,6 +6,7 @@
     feed: ['hideShorts','hideWatched','watchedThreshold','focusHome','focusRecs','focusComments','focusEnd','cleanSearch'],
     folders: ['foldersEnabled','folders','activeFolder'], transcript: ['transcriptEnabled','summaryEnabled','endpoint','model'],
     playlist: ['playlistTools'], playback: ['speedEnabled','speed','scrollVolume'], community: ['dislikes'],
+    dearrow: ['dearrow'],
   };
   let settings, route, frame = 0, observing = false, revision = 0;
   const routeKey = () => location.pathname + location.search;

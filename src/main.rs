@@ -8,6 +8,7 @@ mod effects;
 mod google_domains;
 mod lifecycle;
 mod lists;
+mod lyrics;
 mod mini_player;
 mod motion;
 mod music_pins;
@@ -204,6 +205,9 @@ struct AppIvars {
     pending_music_play: RefCell<Option<String>>,
     /// Downloaded artwork for `track`, with the URL it came from.
     artwork: RefCell<Option<(String, Retained<NSImage>)>>,
+    youtube_playback: RefCell<web::YouTubePlayback>,
+    youtube_artwork: RefCell<Option<(String, Retained<NSImage>)>>,
+    lyrics: RefCell<lyrics::LyricsState>,
     now_playing: OnceCell<ui::NowPlayingCard>,
     music_status_item: RefCell<Option<Retained<objc2_app_kit::NSStatusItem>>>,
     /// Up Next thumbnails by URL, kept for the session; `None` while loading or after a failed
@@ -238,6 +242,8 @@ struct AppIvars {
     drop_row: Cell<NSInteger>,
     /// Up Next is open (its panel may still be fading out).
     queue_open: Cell<bool>,
+    bookmarks_panel: OnceCell<bookmarks::BookmarksPanel>,
+    lyrics_panel: OnceCell<lyrics::LyricsPanel>,
     palette: OnceCell<palette::Palette>,
     settings_window: RefCell<Option<Retained<NSWindow>>>,
     /// Each Settings control with the key it edits, to show current values.
@@ -677,11 +683,23 @@ define_class!(
                 {
                     self.on_music_progress(position, duration);
                 }
+                Some(PageMessage::YouTubeNowPlaying(playback))
+                    if self.mode_of(&web) == Some(Mode::YouTube) && is_youtube_main_frame(message) =>
+                {
+                    self.on_youtube_now_playing(playback);
+                }
+                Some(PageMessage::Lyrics(report))
+                    if self.mode_of(&web) == Some(Mode::Music) && is_music_main_frame(message) =>
+                {
+                    self.on_lyrics_message(report);
+                }
                 Some(PageMessage::AccountIdentity { .. })
                 | Some(PageMessage::ContextLink { .. })
                 | Some(PageMessage::Fullscreen { .. })
                 | Some(PageMessage::NowPlaying(_))
                 | Some(PageMessage::MusicProgress { .. })
+                | Some(PageMessage::YouTubeNowPlaying(_))
+                | Some(PageMessage::Lyrics(_))
                 | Some(PageMessage::Segments { .. })
                 | Some(PageMessage::Skipped { .. })
                 | Some(PageMessage::Progress { .. })
@@ -826,6 +844,8 @@ define_class!(
         fn control_text_did_change(&self, notification: &NSNotification) {
             if notification.object().is_some_and(|field| self.is_palette_field(&field)) {
                 self.filter_command_palette();
+            } else if notification.object().is_some_and(|field| self.is_lyrics_field(&field)) {
+                self.refresh_lyrics_panel();
             } else if let Some(bar) = self.ivars().bar.get() {
                 self.search_text_changed(bar.search.stringValue().to_string());
             }
@@ -839,6 +859,13 @@ define_class!(
         fn control_do_command(&self, control: &NSControl, _text_view: &NSText, command: Sel) -> bool {
             if self.is_palette_field(control.as_ref()) {
                 self.command_palette_command(command)
+            } else if self.is_lyrics_field(control.as_ref()) {
+                if command == sel!(cancelOperation:) {
+                    self.set_lyrics_visible(false);
+                    true
+                } else {
+                    false
+                }
             } else {
                 self.search_command(command)
             }
@@ -921,6 +948,26 @@ define_class!(
         fn action_bookmark_timestamp(&self, _sender: Option<&AnyObject>) {
             self.bookmark_timestamp();
         }
+        #[unsafe(method(toggleBookmarksDrawer:))]
+        fn action_toggle_bookmarks_drawer(&self, _sender: Option<&AnyObject>) {
+            self.set_bookmarks_visible(!self.bookmarks_visible());
+        }
+        #[unsafe(method(bookmarkPanelActivate:))]
+        fn action_bookmark_panel_activate(&self, sender: &NSControl) {
+            self.bookmark_panel_activate(sender);
+        }
+        #[unsafe(method(bookmarkPanelDelete:))]
+        fn action_bookmark_panel_delete(&self, sender: &NSControl) {
+            self.bookmark_panel_delete(sender);
+        }
+        #[unsafe(method(copyBookmarksMarkdown:))]
+        fn action_copy_bookmarks_markdown(&self, _sender: Option<&AnyObject>) {
+            self.copy_bookmarks_markdown();
+        }
+        #[unsafe(method(exportBookmarksMarkdown:))]
+        fn action_export_bookmarks_markdown(&self, _sender: Option<&AnyObject>) {
+            self.export_bookmarks_markdown();
+        }
         #[unsafe(method(toggleMusicPin:))]
         fn action_toggle_music_pin(&self, _sender: Option<&AnyObject>) {
             self.toggle_music_pin();
@@ -976,6 +1023,19 @@ define_class!(
         #[unsafe(method(toggleQueue:))]
         fn action_toggle_queue(&self, _sender: Option<&AnyObject>) {
             self.set_queue_visible(!self.ivars().queue_open.get());
+        }
+        #[unsafe(method(toggleLyrics:))]
+        fn action_toggle_lyrics(&self, _sender: Option<&AnyObject>) {
+            self.set_lyrics_visible(!self.lyrics_visible());
+        }
+        #[unsafe(method(refreshLyrics:))]
+        fn action_refresh_lyrics(&self, _sender: Option<&AnyObject>) {
+            self.request_music_lyrics(true);
+        }
+        #[unsafe(method(openMusicLyrics:))]
+        fn action_open_music_lyrics(&self, _sender: Option<&AnyObject>) {
+            self.show_music_from_menu_bar();
+            self.set_lyrics_visible(true);
         }
         #[unsafe(method(showAccountMenu:))]
         fn action_account_menu(&self, _sender: Option<&AnyObject>) {
@@ -1219,6 +1279,26 @@ define_class!(
         fn action_toggle_focus(&self, _sender: Option<&AnyObject>) {
             self.toggle_focus();
         }
+        #[unsafe(method(toggleAudioOnly:))]
+        fn action_toggle_audio_only(&self, _sender: Option<&AnyObject>) {
+            self.toggle_audio_only();
+        }
+        #[unsafe(method(miniPlayerPlayPause:))]
+        fn action_mini_player_play_pause(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_control("playpause");
+        }
+        #[unsafe(method(miniPlayerNext:))]
+        fn action_mini_player_next(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_control("next");
+        }
+        #[unsafe(method(miniPlayerPrevious:))]
+        fn action_mini_player_previous(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_control("previous");
+        }
+        #[unsafe(method(miniPlayerOpenSource:))]
+        fn action_mini_player_open_source(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_open_source();
+        }
         #[unsafe(method(setQuality:))]
         fn action_set_quality(&self, sender: &NSMenuItem) {
             self.set_quality(sender.tag());
@@ -1319,6 +1399,9 @@ impl AppDelegate {
             last_music_track: OnceCell::new(),
             pending_music_play: RefCell::new(None),
             artwork: RefCell::new(None),
+            youtube_playback: RefCell::new(web::YouTubePlayback::default()),
+            youtube_artwork: RefCell::new(None),
+            lyrics: RefCell::new(lyrics::LyricsState::default()),
             now_playing: OnceCell::new(),
             music_status_item: RefCell::new(None),
             thumbnails: RefCell::new(HashMap::new()),
@@ -1341,6 +1424,8 @@ impl AppDelegate {
             accents: RefCell::new(HashMap::new()),
             drop_row: Cell::new(-1),
             queue_open: Cell::new(false),
+            bookmarks_panel: OnceCell::new(),
+            lyrics_panel: OnceCell::new(),
             palette: OnceCell::new(),
             settings_window: RefCell::new(None),
             settings_controls: RefCell::new(Vec::new()),

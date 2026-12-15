@@ -1,0 +1,451 @@
+//! Native YouTube Music Lyrics Drawer with live tracking and search.
+
+use super::*;
+use objc2_app_kit::{
+    NSAnimatablePropertyContainer, NSFontWeightMedium, NSFontWeightSemibold, NSScrollView,
+    NSSearchField,
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LyricsState {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub text: String,
+    pub source: String,
+    pub status: String,
+}
+
+pub(crate) fn filter_lyrics(text: &str, query: &str) -> Vec<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return text.lines().map(str::to_owned).collect();
+    }
+    let needle = trimmed.to_lowercase();
+    text.lines()
+        .filter(|line| line.to_lowercase().contains(&needle))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) struct LyricsPanel {
+    pub scrim: Retained<NSBox>,
+    pub drawer: Retained<NSBox>,
+    pub song_title: Retained<NSTextField>,
+    pub song_artist: Retained<NSTextField>,
+    pub search: Retained<NSSearchField>,
+    pub body: Retained<NSTextField>,
+    pub source: Retained<NSTextField>,
+    pub open: Cell<bool>,
+}
+
+define_class!(
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct FlippedLyricsView;
+    impl FlippedLyricsView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+impl AppDelegate {
+    pub(crate) fn build_lyrics_panel(&self, content: &NSView, container: &NSView) -> LyricsPanel {
+        let mtm = self.mtm();
+        let scrim = NSBox::new(mtm);
+        scrim.setBoxType(NSBoxType::Custom);
+        scrim.setTitlePosition(NSTitlePosition::NoTitle);
+        scrim.setBorderWidth(0.);
+        scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
+        scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let dismiss = NSButton::new(mtm);
+        dismiss.setTitle(ns_string!(""));
+        dismiss.setBordered(false);
+        dismiss.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe {
+            dismiss.setTarget(Some(self));
+            dismiss.setAction(Some(sel!(toggleLyrics:)));
+        }
+        scrim.addSubview(&dismiss);
+        content.addSubview(&scrim);
+
+        let drawer = ui::surface(mtm, 18., &cinema_bar::raised_color());
+        let heading = NSTextField::labelWithString(ns_string!("Lyrics"), mtm);
+        heading.setFont(Some(&NSFont::systemFontOfSize_weight(18., unsafe {
+            NSFontWeightSemibold
+        })));
+        heading.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let refresh = NSButton::new(mtm);
+        refresh.setTitle(ns_string!(""));
+        refresh.setImage(ui::symbol("arrow.clockwise", "Refresh Lyrics").as_deref());
+        refresh.setBordered(false);
+        refresh.setToolTip(Some(ns_string!("Refresh Lyrics from YouTube Music")));
+        refresh.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe {
+            refresh.setTarget(Some(self));
+            refresh.setAction(Some(sel!(refreshLyrics:)));
+        }
+
+        let close = NSButton::new(mtm);
+        close.setTitle(ns_string!(""));
+        close.setImage(ui::symbol("xmark", "Close Lyrics").as_deref());
+        close.setBordered(false);
+        close.setToolTip(Some(ns_string!("Close Lyrics")));
+        close.setKeyEquivalent(&ns("\u{1b}"));
+        close.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
+        close.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe {
+            close.setTarget(Some(self));
+            close.setAction(Some(sel!(toggleLyrics:)));
+        }
+
+        let song_title = NSTextField::labelWithString(ns_string!("No song playing"), mtm);
+        song_title.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
+            NSFontWeightMedium
+        })));
+        song_title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+        song_title.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let song_artist = NSTextField::labelWithString(ns_string!(""), mtm);
+        song_artist.setFont(Some(&NSFont::systemFontOfSize(12.)));
+        song_artist.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        song_artist.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+        song_artist.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let search = NSSearchField::new(mtm);
+        search.setPlaceholderString(Some(ns_string!("Search lyrics…")));
+        search.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe { search.setDelegate(Some(ProtocolObject::from_ref(self))) };
+
+        let scroll = NSScrollView::new(mtm);
+        scroll.setHasVerticalScroller(true);
+        scroll.setDrawsBackground(false);
+        scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let doc: Retained<FlippedLyricsView> =
+            unsafe { msg_send![FlippedLyricsView::alloc(mtm), init] };
+        let doc = doc.into_super();
+        doc.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let body = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
+        body.setFont(Some(&NSFont::systemFontOfSize(14.)));
+        body.setSelectable(true);
+        body.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let source = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
+        source.setFont(Some(&NSFont::systemFontOfSize(11.)));
+        source.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        source.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let stack = NSStackView::new(mtm);
+        stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        stack.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
+        stack.setSpacing(12.);
+        stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+        stack.addArrangedSubview(&body);
+        stack.addArrangedSubview(&source);
+        doc.addSubview(&stack);
+        scroll.setDocumentView(Some(&doc));
+
+        drawer.addSubview(&heading);
+        drawer.addSubview(&refresh);
+        drawer.addSubview(&close);
+        drawer.addSubview(&song_title);
+        drawer.addSubview(&song_artist);
+        drawer.addSubview(&search);
+        drawer.addSubview(&scroll);
+        content.addSubview(&drawer);
+
+        ui::activate(&[
+            scrim
+                .topAnchor()
+                .constraintEqualToAnchor(&container.topAnchor()),
+            scrim
+                .leadingAnchor()
+                .constraintEqualToAnchor(&container.leadingAnchor()),
+            scrim
+                .trailingAnchor()
+                .constraintEqualToAnchor(&container.trailingAnchor()),
+            scrim
+                .bottomAnchor()
+                .constraintEqualToAnchor(&container.bottomAnchor()),
+            dismiss
+                .topAnchor()
+                .constraintEqualToAnchor(&scrim.topAnchor()),
+            dismiss
+                .leadingAnchor()
+                .constraintEqualToAnchor(&scrim.leadingAnchor()),
+            dismiss
+                .trailingAnchor()
+                .constraintEqualToAnchor(&scrim.trailingAnchor()),
+            dismiss
+                .bottomAnchor()
+                .constraintEqualToAnchor(&scrim.bottomAnchor()),
+            drawer
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&container.topAnchor(), 4.),
+            drawer
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&container.trailingAnchor(), -10.),
+            drawer
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&container.bottomAnchor(), -10.),
+            drawer.widthAnchor().constraintEqualToConstant(360.),
+            heading
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&drawer.topAnchor(), 18.),
+            heading
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+            refresh
+                .centerYAnchor()
+                .constraintEqualToAnchor(&heading.centerYAnchor()),
+            refresh
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&close.leadingAnchor(), -4.),
+            refresh.widthAnchor().constraintEqualToConstant(34.),
+            refresh.heightAnchor().constraintEqualToConstant(34.),
+            close
+                .centerYAnchor()
+                .constraintEqualToAnchor(&heading.centerYAnchor()),
+            close
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -8.),
+            close.widthAnchor().constraintEqualToConstant(40.),
+            close.heightAnchor().constraintEqualToConstant(40.),
+            song_title
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&heading.bottomAnchor(), 8.),
+            song_title
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+            song_title
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+            song_artist
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&song_title.bottomAnchor(), 2.),
+            song_artist
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+            song_artist
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+            search
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&song_artist.bottomAnchor(), 10.),
+            search
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
+            search
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
+            scroll
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&search.bottomAnchor(), 12.),
+            scroll
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
+            scroll
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
+            scroll
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&drawer.bottomAnchor(), -16.),
+            doc.widthAnchor()
+                .constraintEqualToAnchor(&scroll.contentView().widthAnchor()),
+            stack.topAnchor().constraintEqualToAnchor(&doc.topAnchor()),
+            stack
+                .leadingAnchor()
+                .constraintEqualToAnchor(&doc.leadingAnchor()),
+            stack
+                .trailingAnchor()
+                .constraintEqualToAnchor(&doc.trailingAnchor()),
+            stack
+                .bottomAnchor()
+                .constraintEqualToAnchor(&doc.bottomAnchor()),
+            body.widthAnchor()
+                .constraintEqualToAnchor(&stack.widthAnchor()),
+            source
+                .widthAnchor()
+                .constraintEqualToAnchor(&stack.widthAnchor()),
+        ]);
+
+        drawer.setHidden(true);
+        scrim.setHidden(true);
+
+        LyricsPanel {
+            scrim,
+            drawer,
+            song_title,
+            song_artist,
+            search,
+            body,
+            source,
+            open: Cell::new(false),
+        }
+    }
+
+    pub(crate) fn lyrics_visible(&self) -> bool {
+        self.ivars()
+            .lyrics_panel
+            .get()
+            .is_some_and(|panel| panel.open.get())
+    }
+
+    pub(crate) fn is_lyrics_field(&self, object: &AnyObject) -> bool {
+        self.ivars()
+            .lyrics_panel
+            .get()
+            .is_some_and(|panel| std::ptr::eq(AsRef::<AnyObject>::as_ref(&*panel.search), object))
+    }
+
+    pub(crate) fn set_lyrics_visible(&self, visible: bool) {
+        let Some(panel) = self.ivars().lyrics_panel.get() else {
+            return;
+        };
+        if visible == panel.open.get() {
+            return;
+        }
+        if visible {
+            self.set_queue_visible(false);
+            self.set_bookmarks_visible(false);
+            self.hide_suggestions();
+        }
+        panel.open.set(visible);
+        if visible {
+            panel.scrim.setHidden(false);
+            panel.drawer.setHidden(false);
+            motion::fade_in(&panel.scrim, 0.18);
+            motion::spring_in(&panel.drawer, 16., 0.);
+            self.refresh_lyrics_panel();
+            self.request_music_lyrics(true);
+        } else {
+            let scrim = panel.scrim.clone();
+            let drawer = panel.drawer.clone();
+            let fading_scrim = scrim.clone();
+            let fading_drawer = drawer.clone();
+            let this = self.retain();
+            motion::animate(
+                0.18,
+                false,
+                move || {
+                    fading_scrim.animator().setAlphaValue(0.);
+                    fading_drawer.animator().setAlphaValue(0.);
+                },
+                move || {
+                    if !this.lyrics_visible() {
+                        scrim.setHidden(true);
+                        drawer.setHidden(true);
+                    }
+                    scrim.setAlphaValue(1.);
+                    drawer.setAlphaValue(1.);
+                },
+            );
+        }
+    }
+
+    pub(crate) fn open_lyrics_with_query(&self, query: &str) {
+        self.set_lyrics_visible(true);
+        if let Some(panel) = self.ivars().lyrics_panel.get() {
+            panel.search.setStringValue(&ns(query));
+            self.refresh_lyrics_panel();
+            if let Some(window) = self.ivars().window.get() {
+                window.makeFirstResponder(Some(&panel.search));
+            }
+        }
+    }
+
+    pub(crate) fn request_music_lyrics(&self, open_tab: bool) {
+        if let Some(pane) = self.pane(Mode::Music) {
+            run_js(&pane.web, &web::music_lyrics_script(open_tab));
+        }
+    }
+
+    pub(crate) fn on_lyrics_message(&self, report: web::LyricsReport) {
+        let state = LyricsState {
+            video_id: report.video_id,
+            title: report.title,
+            artist: report.artist,
+            text: report.text,
+            source: report.source,
+            status: report.status,
+        };
+        *self.ivars().lyrics.borrow_mut() = state;
+        self.refresh_lyrics_panel();
+    }
+
+    pub(crate) fn refresh_lyrics_panel(&self) {
+        let Some(panel) = self.ivars().lyrics_panel.get() else {
+            return;
+        };
+        let state = self.ivars().lyrics.borrow().clone();
+        let track = self.ivars().track.borrow().clone();
+        let title = if !track.title.is_empty() {
+            track.title
+        } else if !state.title.is_empty() {
+            state.title
+        } else {
+            "No song playing".to_owned()
+        };
+        let artist = if !track.artist.is_empty() {
+            track.artist
+        } else {
+            state.artist
+        };
+        panel.song_title.setStringValue(&ns(&title));
+        panel.song_artist.setStringValue(&ns(&artist));
+        panel.song_artist.setHidden(artist.is_empty());
+
+        let query = panel.search.stringValue().to_string();
+        if !state.text.trim().is_empty() {
+            let lines = filter_lyrics(&state.text, &query);
+            if lines.is_empty() {
+                panel
+                    .body
+                    .setStringValue(ns_string!("No lyric lines match your search."));
+                panel
+                    .body
+                    .setTextColor(Some(&NSColor::secondaryLabelColor()));
+            } else {
+                panel.body.setStringValue(&ns(&lines.join("\n")));
+                panel.body.setTextColor(Some(&NSColor::labelColor()));
+            }
+            panel.source.setStringValue(&ns(&state.source));
+            panel.source.setHidden(state.source.trim().is_empty());
+        } else {
+            let placeholder = match state.status.as_str() {
+                "loading" => "Loading lyrics from YouTube Music…",
+                "unavailable" => "Lyrics aren't available for this track on YouTube Music.",
+                _ if title == "No song playing" => {
+                    "Play a song in YouTube Music to view its lyrics."
+                }
+                _ => "Press Refresh to fetch lyrics from YouTube Music.",
+            };
+            panel.body.setStringValue(&ns(placeholder));
+            panel
+                .body
+                .setTextColor(Some(&NSColor::secondaryLabelColor()));
+            panel.source.setStringValue(ns_string!(""));
+            panel.source.setHidden(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_lyric_lines_case_insensitively_and_preserves_full_text() {
+        let lyrics = "First line\nSecond Chorus Line\nThird line";
+        assert_eq!(filter_lyrics(lyrics, "").len(), 3);
+        assert_eq!(
+            filter_lyrics(lyrics, "chorus"),
+            vec!["Second Chorus Line".to_owned()]
+        );
+        assert!(filter_lyrics(lyrics, "missing").is_empty());
+    }
+}

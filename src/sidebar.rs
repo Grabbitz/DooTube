@@ -301,6 +301,8 @@ impl AppDelegate {
             settings::flag(settings::CAPTURE)
         } else if action == sel!(toggleResume:) {
             check(playback::page_prefs().resume)
+        } else if action == sel!(toggleAudioOnly:) {
+            check(playback::page_prefs().audio_only)
         } else if action == sel!(toggleFocus:) {
             check(playback::page_prefs().focus)
         } else if action == sel!(setQuality:) {
@@ -312,6 +314,8 @@ impl AppDelegate {
             self.mini_player_visible()
                 || !self.ivars().track.borrow().title.is_empty()
                 || self.last_music_track().borrow().is_some()
+                || (settings::flag(settings::AUDIO_ONLY)
+                    && !self.ivars().youtube_playback.borrow().video_id.is_empty())
         } else if action == sel!(continueListening:) {
             let saved = self.last_music_track().borrow();
             if let Some(track) = saved.as_ref() {
@@ -338,6 +342,11 @@ impl AppDelegate {
             check(status_item::music_menu_bar_enabled())
         } else if action == sel!(toggleQueue:) {
             check(self.ivars().queue_open.get())
+        } else if action == sel!(toggleBookmarksDrawer:) {
+            check(self.bookmarks_visible())
+        } else if action == sel!(toggleLyrics:) {
+            check(self.lyrics_visible());
+            mode == Mode::Music || !self.ivars().track.borrow().title.is_empty()
         } else if action == sel!(showMusic:) {
             check(mode == Mode::Music)
         } else if action == sel!(togglePictureInPicture:) {
@@ -367,7 +376,10 @@ impl AppDelegate {
             !editing && !self.ivars().track.borrow().title.is_empty()
         } else if action == sel!(saveCurrentVideo:) {
             self.save_state_for_current() == Some(false)
-        } else if action == sel!(bookmarkTimestamp:) {
+        } else if action == sel!(bookmarkTimestamp:)
+            || action == sel!(copyBookmarksMarkdown:)
+            || action == sel!(exportBookmarksMarkdown:)
+        {
             mode == Mode::YouTube
                 && web
                     .and_then(|w| unsafe { w.URL() })

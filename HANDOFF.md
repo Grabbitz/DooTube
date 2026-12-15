@@ -36,7 +36,7 @@ Known ceilings: the Shorts CSS and speed carry-over depend on YouTube's page (th
 
 ## Possible next steps
 
-- Return YouTube Dislike (calls an outside API; make it opt-in).
+- **0.10.0** (2026-12-15): fixed 0.9.0 issues (endpoint trim, playlist OAuth cancel, UTF-8 folder names, Keychain placeholders/editor preservation, speed sync, locale-agnostic transcript button, VOD bookmarks) and added DeArrow (`PowerDeArrow`), Chapters & Bookmarks drawer + Markdown export (`src/bookmarks.rs`), custom summary prompts & Ollama preset, Audio-Only / Podcast Mode (`AudioOnlyMode`), Music Lyrics drawer (`src/lyrics.rs`), and Homebrew Cask (`Casks/dootube.rb`).
 
 Verified live 2026-12-15 (debug checks, signed-out session): SponsorBlock skipped a real segment with its notice; A–B loop held position inside the marked range; Capture Frame saved a 2096×1180 PNG to `~/Pictures/DooTube`; ⌃⌥⌘P paused/resumed from Chrome in front (⌃⌥⌘]/[ share the same registration but were not pressed individually — the user was using Chrome). Continue Listening restored the track paused; fixed so the restored page presses play, then re-verified: ad, then the track itself playing. The retry loop re-checks the expected track ID and its 15s deadline before every click, so navigating away mid-startup cannot toggle another track (stub-DOM harness over the shipped script; live nav-away could not land in the paused window because play starts within ~1s). The four extras were promoted out of Beta (Settings → Playback; loop/capture items sit directly in the Controls menu) in the same pass. User defaults/state were backed up before testing and restored after; the installed bundle in /Applications was not replaced (fixed build ran from `target/release/DooTube.app`).
 

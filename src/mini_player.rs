@@ -19,6 +19,14 @@ const ART: f64 = 64.;
 /// Gap kept between the Mini Player and the screen's edges when it settles in a corner.
 const MARGIN: f64 = 16.;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MiniSource {
+    YouTube,
+    Music,
+    ResumeMusic,
+    Empty,
+}
+
 define_class!(
     /// The Mini Player's window: borderless, yet able to take clicks and key status.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
@@ -76,6 +84,7 @@ pub(crate) struct MiniPlayer {
     previous: Retained<NSButton>,
     play_pause: Retained<NSButton>,
     next: Retained<NSButton>,
+    lyrics: Retained<NSButton>,
     close: Retained<NSButton>,
     slider: Retained<NSSlider>,
     /// The artwork image last drawn, so play/pause updates don't redraw it.
@@ -217,7 +226,7 @@ impl AppDelegate {
             art.setTranslatesAutoresizingMaskIntoConstraints(false);
             unsafe {
                 art.setTarget(Some(self));
-                art.setAction(Some(sel!(showMusicFromMenuBar:)));
+                art.setAction(Some(sel!(miniPlayerOpenSource:)));
             }
             let title = label(mtm, 14., unsafe { objc2_app_kit::NSFontWeightSemibold }, &NSColor::whiteColor());
             let artist = label(
@@ -237,14 +246,16 @@ impl AppDelegate {
             let previous = glyph_button(mtm, "backward.fill", "Previous", 16.);
             let play_pause = glyph_button(mtm, "play.fill", "Play", 24.);
             let next = glyph_button(mtm, "forward.fill", "Next", 16.);
+            let lyrics = glyph_button(mtm, "quote.bubble", "Music Lyrics", 14.);
             let controls = NSStackView::new(mtm);
             controls.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
             controls.setSpacing(6.);
             controls.setTranslatesAutoresizingMaskIntoConstraints(false);
             for (button, action) in [
-                (&previous, sel!(musicPrevious:)),
-                (&play_pause, sel!(musicPlayPause:)),
-                (&next, sel!(musicNext:)),
+                (&previous, sel!(miniPlayerPrevious:)),
+                (&play_pause, sel!(miniPlayerPlayPause:)),
+                (&next, sel!(miniPlayerNext:)),
+                (&lyrics, sel!(openMusicLyrics:)),
             ] {
                 unsafe {
                     button.setTarget(Some(self));
@@ -332,6 +343,7 @@ impl AppDelegate {
                 previous,
                 play_pause,
                 next,
+                lyrics,
                 close,
                 slider,
                 artwork_token: Cell::new(usize::MAX),
@@ -368,10 +380,10 @@ impl AppDelegate {
             );
             return;
         }
-        if self.ivars().track.borrow().title.is_empty()
-            && self.last_music_track().borrow().is_none()
-        {
-            self.show_notice("Play something in YouTube Music to use the Mini Player.");
+        if self.mini_source() == MiniSource::Empty {
+            self.show_notice(
+                "Play something in YouTube Music or enable Audio-Only Mode on a YouTube video.",
+            );
             return;
         }
         let mini = self.mini_player();
@@ -380,86 +392,154 @@ impl AppDelegate {
         motion::spring_in(&mini.host, 0., -14.);
     }
 
-    /// Shows the current track or offers to open the last track from a previous session.
+    fn mini_source(&self) -> MiniSource {
+        let ivars = self.ivars();
+        let audio_only = settings::flag(settings::AUDIO_ONLY);
+        let yt_ready = audio_only && !ivars.youtube_playback.borrow().video_id.is_empty();
+        let music_ready = !ivars.track.borrow().title.is_empty();
+        let music_playing = ivars.track.borrow().playing;
+        if yt_ready && (!music_playing || ivars.mode.get() == Mode::YouTube) {
+            MiniSource::YouTube
+        } else if music_ready {
+            MiniSource::Music
+        } else if self.last_music_track().borrow().is_some() {
+            MiniSource::ResumeMusic
+        } else {
+            MiniSource::Empty
+        }
+    }
+
+    pub(crate) fn mini_player_control(&self, action: &str) {
+        match self.mini_source() {
+            MiniSource::YouTube => {
+                if let Some(pane) = self.pane(Mode::YouTube) {
+                    run_js(&pane.web, &web::youtube_control_script(action));
+                }
+            }
+            MiniSource::Music => self.music_control(action),
+            MiniSource::ResumeMusic => self.continue_listening(),
+            MiniSource::Empty => {}
+        }
+    }
+
+    pub(crate) fn mini_player_open_source(&self) {
+        match self.mini_source() {
+            MiniSource::YouTube => {
+                let app = NSApplication::sharedApplication(self.mtm());
+                app.unhide(None);
+                self.on_window_reopen();
+                self.switch_mode(Mode::YouTube);
+                app.activate();
+            }
+            MiniSource::Music => self.show_music_from_menu_bar(),
+            MiniSource::ResumeMusic => self.continue_listening(),
+            MiniSource::Empty => {}
+        }
+    }
+
+    /// Shows the current track/video or offers to open the last track from a previous session.
     pub(crate) fn update_mini_player(&self) {
         let ivars = self.ivars();
         let Some(mini) = ivars.mini_player.get() else {
             return;
         };
-        let track = ivars.track.borrow();
-        let saved = track
-            .title
-            .is_empty()
-            .then(|| self.last_music_track().borrow());
-        let resuming = track.title.is_empty();
-        let (title, artist, name, description) = if let Some(saved) = saved.as_ref() {
-            let Some(last) = saved.as_ref() else {
-                if mini.panel.isVisible() {
-                    mini.panel.close();
-                }
-                return;
-            };
-            let detail = if last.artist.is_empty() {
-                ns_string!("Continue Listening").retain()
-            } else {
-                ns(&format!("Continue Listening · {}", last.artist))
-            };
-            (
-                last.title.as_str(),
-                detail,
-                "play.fill",
-                "Continue Listening",
-            )
-        } else {
-            let (name, description) = if track.playing {
-                ("pause.fill", "Pause")
-            } else {
-                ("play.fill", "Play")
-            };
-            (track.title.as_str(), ns(&track.artist), name, description)
-        };
-        mini.title.setStringValue(&ns(title));
-        mini.artist.setStringValue(&artist);
-        mini.artist.setHidden(artist.length() == 0);
-        if mini.slider.isHidden() != resuming {
-            mini.previous.setHidden(resuming);
-            mini.next.setHidden(resuming);
-            mini.slider.setHidden(resuming);
-            unsafe {
-                mini.play_pause.setAction(Some(if resuming {
-                    sel!(continueListening:)
-                } else {
-                    sel!(musicPlayPause:)
-                }));
-                mini.art.setAction(Some(if resuming {
-                    sel!(continueListening:)
-                } else {
-                    sel!(showMusicFromMenuBar:)
-                }));
+        let source = self.mini_source();
+        if source == MiniSource::Empty {
+            if mini.panel.isVisible() {
+                mini.panel.close();
             }
-            let label = if resuming {
-                ns_string!("Continue Listening")
-            } else {
-                ns_string!("Show YouTube Music")
-            };
-            mini.art.setToolTip(Some(label));
-            mini.art.setAccessibilityLabel(Some(label));
+            return;
         }
+        let resuming = source == MiniSource::ResumeMusic;
+        let (title_text, artist_text, name, description, image) = match source {
+            MiniSource::YouTube => {
+                let pb = ivars.youtube_playback.borrow();
+                let detail = if pb.channel.trim().is_empty() {
+                    "YouTube Audio-Only".to_owned()
+                } else {
+                    format!("Audio-Only · {}", pb.channel)
+                };
+                let (name, description) = if pb.playing {
+                    ("pause.fill", "Pause")
+                } else {
+                    ("play.fill", "Play")
+                };
+                let img = ivars
+                    .youtube_artwork
+                    .borrow()
+                    .as_ref()
+                    .map(|(_, image)| image.clone());
+                (pb.title.clone(), detail, name, description, img)
+            }
+            MiniSource::Music => {
+                let track = ivars.track.borrow();
+                let (name, description) = if track.playing {
+                    ("pause.fill", "Pause")
+                } else {
+                    ("play.fill", "Play")
+                };
+                let img = ivars
+                    .artwork
+                    .borrow()
+                    .as_ref()
+                    .map(|(_, image)| image.clone());
+                (
+                    track.title.clone(),
+                    track.artist.clone(),
+                    name,
+                    description,
+                    img,
+                )
+            }
+            MiniSource::ResumeMusic => {
+                let saved = self.last_music_track().borrow();
+                let last = saved.as_ref().unwrap();
+                let detail = if last.artist.is_empty() {
+                    "Continue Listening".to_owned()
+                } else {
+                    format!("Continue Listening · {}", last.artist)
+                };
+                (
+                    last.title.clone(),
+                    detail,
+                    "play.fill",
+                    "Continue Listening",
+                    None,
+                )
+            }
+            MiniSource::Empty => unreachable!(),
+        };
+        mini.title.setStringValue(&ns(&title_text));
+        mini.artist.setStringValue(&ns(&artist_text));
+        mini.artist.setHidden(artist_text.is_empty());
+        mini.previous.setHidden(resuming);
+        mini.next.setHidden(resuming);
+        mini.lyrics.setHidden(source != MiniSource::Music);
+        mini.slider.setHidden(resuming);
+        let tip = match source {
+            MiniSource::YouTube => ns_string!("Show YouTube"),
+            MiniSource::Music => ns_string!("Show YouTube Music"),
+            MiniSource::ResumeMusic | MiniSource::Empty => ns_string!("Continue Listening"),
+        };
+        mini.art.setToolTip(Some(tip));
+        mini.art.setAccessibilityLabel(Some(tip));
         mini.play_pause
             .setImage(ui::symbol(name, description).as_deref());
         mini.play_pause.setToolTip(Some(&ns(description)));
-        let artwork = ivars.artwork.borrow();
-        let image = artwork
-            .as_ref()
-            .filter(|_| !resuming)
-            .map(|(_, image)| image.clone());
         let token = image
             .as_deref()
             .map_or(0, |image| image as *const NSImage as usize);
         if mini.artwork_token.replace(token) != token {
             let shown = match image.as_deref() {
                 Some(image) => Some(ui::rounded_image(image, ART, 12.)),
-                None => ui::symbol("music.note", "No artwork"),
+                None => ui::symbol(
+                    if source == MiniSource::YouTube {
+                        "waveform"
+                    } else {
+                        "music.note"
+                    },
+                    "No artwork",
+                ),
             };
             mini.art.setImage(shown.as_deref());
             mini.art.setContentTintColor(Some(&NSColor::whiteColor()));
@@ -505,6 +585,20 @@ impl AppDelegate {
 
     /// Music's position, reported about once a second while it plays.
     pub(crate) fn on_music_progress(&self, position: f64, duration: f64) {
+        if self.mini_source() != MiniSource::Music {
+            return;
+        }
+        self.update_mini_slider(position, duration);
+    }
+
+    pub(crate) fn on_youtube_progress(&self, position: f64, duration: f64) {
+        if self.mini_source() != MiniSource::YouTube {
+            return;
+        }
+        self.update_mini_slider(position, duration);
+    }
+
+    fn update_mini_slider(&self, position: f64, duration: f64) {
         let Some(mini) = self.ivars().mini_player.get() else {
             return;
         };
@@ -523,14 +617,22 @@ impl AppDelegate {
         let Some(mini) = self.ivars().mini_player.get() else {
             return;
         };
-        if let Some(pane) = self.pane(Mode::Music) {
-            run_js(
-                &pane.web,
-                &format!(
-                    "window.__dootubeSeek && window.__dootubeSeek({})",
-                    mini.slider.doubleValue()
-                ),
-            );
+        let fraction = mini.slider.doubleValue();
+        match self.mini_source() {
+            MiniSource::YouTube => {
+                if let Some(pane) = self.pane(Mode::YouTube) {
+                    run_js(&pane.web, &web::youtube_seek_script(fraction));
+                }
+            }
+            MiniSource::Music => {
+                if let Some(pane) = self.pane(Mode::Music) {
+                    run_js(
+                        &pane.web,
+                        &format!("window.__dootubeSeek && window.__dootubeSeek({fraction})"),
+                    );
+                }
+            }
+            MiniSource::ResumeMusic | MiniSource::Empty => {}
         }
     }
 

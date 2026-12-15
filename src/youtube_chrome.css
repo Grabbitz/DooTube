@@ -53,3 +53,24 @@ tp-yt-app-drawer#guide #header {
 :root[data-dootube-focus] .videowall-endscreen {
   display: none !important;
 }
+
+/* Controls → Audio-Only Mode: collapse the video stage to a compact audio bar. */
+:root[data-dootube-audio-only] ytd-watch-flexy #player-container-outer,
+:root[data-dootube-audio-only] ytd-watch-flexy #player-container-inner,
+:root[data-dootube-audio-only] ytd-watch-flexy #ytd-player,
+:root[data-dootube-audio-only] ytd-watch-flexy #movie_player {
+  min-height: 84px !important;
+  max-height: 84px !important;
+  height: 84px !important;
+  background: #141414 !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+}
+
+:root[data-dootube-audio-only] #movie_player .html5-video-container,
+:root[data-dootube-audio-only] #movie_player .ytp-cued-thumbnail-overlay,
+:root[data-dootube-audio-only] #movie_player .ytp-gradient-bottom,
+:root[data-dootube-audio-only] #movie_player .ytp-gradient-top {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

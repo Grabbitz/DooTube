@@ -28,8 +28,12 @@
     let newestLink;
 
     function watched(card) {
-      const badge = card.querySelector('ytd-thumbnail-overlay-bottom-panel-renderer, yt-thumbnail-badge-view-model, [aria-label="Watched" i]');
-      if (badge && (badge.getAttribute('aria-label')?.toLowerCase() === 'watched' || badge.textContent.trim().toLowerCase() === 'watched')) return true;
+      const badge = card.querySelector('ytd-thumbnail-overlay-bottom-panel-renderer, yt-thumbnail-badge-view-model, [aria-label="Watched" i], [aria-label="ดูแล้ว"]');
+      if (badge) {
+        const ariaLabel = badge.getAttribute('aria-label')?.trim().toLowerCase();
+        const text = badge.textContent.trim().toLowerCase();
+        if (ariaLabel === 'watched' || ariaLabel === 'ดูแล้ว' || text === 'watched' || text === 'ดูแล้ว') return true;
+      }
       const progress = card.querySelector('ytd-thumbnail-overlay-resume-playback-renderer #progress, yt-thumbnail-overlay-progress-bar-view-model [role="progressbar"], #progress.ytd-thumbnail-overlay-resume-playback-renderer, .ytThumbnailOverlayProgressBarHostWatchedProgressBarSegment');
       if (!progress) return false;
       const aria = progress.getAttribute('aria-valuenow');

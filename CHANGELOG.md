@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-15
+
+- **DeArrow anti-clickbait (Settings → Connections):** opt-in replacement of clickbait video titles and thumbnails on YouTube cards and watch pages via the DeArrow API (hash-prefix lookup with automatic fallback).
+- **Chapters & Bookmarks drawer (`⇧⌘B`) and Markdown export:** browse YouTube video chapters alongside local timestamp bookmarks (`⌘B`), jump to moments or delete bookmarks, and copy or save `.md` notes with `dootube://open?url=...&t=...s` deep links and matched transcript context.
+- **Custom summary prompts & Ollama preset (Settings → Connections):** pick a summary prompt preset or enter custom instructions, and configure local Ollama (`http://localhost:11434/v1/chat/completions`) in one click.
+- **Audio-Only / Podcast Mode (`⌥⌘A`):** collapses the YouTube watch video stage to a compact audio strip and lets the floating Mini Player control and seek YouTube audio in the background.
+- **YouTube Music Lyrics drawer (`⌃⌘L`):** reads and tracks the active song's official YouTube Music lyrics with live search, a Mini Player lyrics button, and `⌘K` lyric line search.
+- **Homebrew Cask packaging:** added `Casks/dootube.rb` and `--update-cask` support in `scripts/make-dmg.sh`.
+- **Fixes from 0.9.0:** trimmed summary endpoint/model/client ID inputs and synced `endpoint` checks; added OAuth connect cancellation in Playlist tools; validated Subscription folder names by character count rather than UTF-8 bytes and rolled back failed saves; kept active Settings text edits from resetting and showed Keychain save status; synced menu speed shortcuts with Remember Playback Speed; added locale-agnostic transcript button lookup, ad-seek guard, Thai watched badge support, VOD timestamp bookmarking, and cleared stale Continue Listening auto-play on manual Music navigation.
+
 ## 0.9.0 — 2026-12-15
 
 - **Timestamp bookmarks:** press ⌘B on a YouTube video, name the moment, and find it again with ⌘K. Bookmarks stay on this Mac.

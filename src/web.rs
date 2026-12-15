@@ -263,6 +263,51 @@ pub enum PageMessage {
     /// Where YouTube Music's track is, about once a second while it plays.
     #[serde(rename = "musicprogress")]
     MusicProgress { position: f64, duration: f64 },
+    /// YouTube watch page playback state for Audio-Only Mini Player.
+    #[serde(rename = "youtubenowplaying")]
+    YouTubeNowPlaying(YouTubePlayback),
+    /// YouTube Music lyrics panel text for the Lyrics Drawer.
+    #[serde(rename = "lyrics")]
+    Lyrics(LyricsReport),
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct LyricsReport {
+    #[serde(default, rename = "videoId")]
+    pub video_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct YouTubePlayback {
+    #[serde(default, rename = "videoId")]
+    pub video_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub position: f64,
+    #[serde(default)]
+    pub duration: f64,
+}
+
+impl YouTubePlayback {
+    pub fn thumbnail_url(&self) -> Option<String> {
+        crate::core::is_plain_video_id(&self.video_id)
+            .then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", self.video_id))
+    }
 }
 
 /// What YouTube Music's player bar is on, from the page's Media Session metadata.
@@ -492,6 +537,7 @@ pub struct PagePrefs {
     pub sponsorblock: bool,
     pub ab_loop: bool,
     pub default_speed: bool,
+    pub audio_only: bool,
 }
 
 /// Applies changed settings to an open page; new pages get them from [`page_script`].
@@ -521,11 +567,19 @@ pub fn page_script(prefs: PagePrefs) -> String {
   const applyPrefs = () => {{
     document.documentElement.toggleAttribute("data-dootube-focus", prefs.focus);
     document.documentElement.toggleAttribute("data-dootube-hide-shorts", prefs.hide_shorts);
+    document.documentElement.toggleAttribute("data-dootube-audio-only", prefs.audio_only);
   }};
   window.__dootubeSetPrefs = (next) => {{
     if (!next.ab_loop) loops = new WeakMap();
+    const audioChanged = prefs.audio_only !== next.audio_only;
     prefs = next;
     applyPrefs();
+    if (audioChanged) {{
+      const player = document.querySelector("#movie_player");
+      if (prefs.audio_only && player && !player.classList.contains("ad-showing")) {{
+        player.setPlaybackQualityRange?.("tiny", "small");
+      }}
+    }}
   }};
   applyPrefs();
   const report = (event) => {{
@@ -665,7 +719,13 @@ pub fn page_script(prefs: PagePrefs) -> String {
     document.addEventListener("playing", () => {{
       const main = mainVideo();
       const id = watchId();
-      if (!prefs.quality || !main || !id || id === qualityFor) return;
+      if (!main || !id) return;
+      if (prefs.audio_only) {{
+        qualityFor = id;
+        main.player.setPlaybackQualityRange?.("tiny", "small");
+        return;
+      }}
+      if (!prefs.quality || id === qualityFor) return;
       const player = main.player;
       const offered = player.getAvailableQualityLevels?.() || [];
       const wanted = levels.indexOf(prefs.quality);
@@ -675,7 +735,50 @@ pub fn page_script(prefs: PagePrefs) -> String {
       player.setPlaybackQualityRange?.(level, level);
       player.setPlaybackQuality?.(level);
     }}, true);
-    document.addEventListener("timeupdate", () => progress(false), true);
+    let lastYtReport = 0;
+    let lastYtKey = "";
+    const reportYouTube = (force) => {{
+      const id = watchId();
+      const main = id ? mainVideo() : null;
+      if (!id || !main) {{
+        if (lastYtKey !== "") {{
+          lastYtKey = "";
+          post({{ type: "youtubenowplaying", videoId: "", title: "", channel: "", playing: false, position: 0, duration: 0 }});
+        }}
+        return;
+      }}
+      const {{ player, video }} = main;
+      if (!force && Date.now() - lastYtReport < 1000) return;
+      lastYtReport = Date.now();
+      const details = player.getPlayerResponse?.()?.videoDetails;
+      const title = (details?.videoId === id ? details?.title : "") || document.title.replace(/ - YouTube$/, "").trim();
+      const channel = (details?.videoId === id ? details?.author : "") || "";
+      const playing = !video.paused && !video.ended;
+      const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const key = `${{id}}|${{title}}|${{channel}}|${{playing}}|${{Math.floor(position)}}|${{Math.floor(duration)}}`;
+      if (!force && key === lastYtKey) return;
+      lastYtKey = key;
+      post({{ type: "youtubenowplaying", videoId: id, title, channel, playing, position, duration }});
+    }};
+    window.__dootubeYouTubeControl = (action) => {{
+      const main = mainVideo();
+      if (!main) return false;
+      if (action === "playpause") main.video.paused ? main.video.play() : main.video.pause();
+      else if (action === "next") document.querySelector(".ytp-next-button")?.click();
+      else if (action === "previous") main.video.currentTime = Math.max(0, main.video.currentTime - 15);
+      reportYouTube(true);
+      return true;
+    }};
+    window.__dootubeYouTubeSeek = (fraction) => {{
+      const main = mainVideo();
+      if (main && Number.isFinite(main.video.duration) && main.video.duration > 0) {{
+        main.video.currentTime = Math.max(0, Math.min(1, fraction)) * main.video.duration;
+        reportYouTube(true);
+      }}
+    }};
+    document.addEventListener("timeupdate", () => {{ progress(false); reportYouTube(false); }}, true);
+    for (const name of ["play", "pause", "playing", "loadedmetadata"]) document.addEventListener(name, () => reportYouTube(true), true);
     for (const name of ["pause", "ended"]) document.addEventListener(name, () => progress(true), true);
     document.addEventListener("ended", (event) => {{
       if (location.pathname !== "/watch") return;
@@ -702,6 +805,18 @@ pub fn page_script(prefs: PagePrefs) -> String {
 /// `previous`); see `music_player.js`.
 pub fn music_control_script(action: &str) -> String {
     format!("window.__dootubeControl && window.__dootubeControl({action:?})")
+}
+
+pub fn music_lyrics_script(open_tab: bool) -> String {
+    format!("window.__dootubeRequestLyrics && window.__dootubeRequestLyrics({open_tab})")
+}
+
+pub fn youtube_control_script(action: &str) -> String {
+    format!("window.__dootubeYouTubeControl && window.__dootubeYouTubeControl({action:?})")
+}
+
+pub fn youtube_seek_script(fraction: f64) -> String {
+    format!("window.__dootubeYouTubeSeek && window.__dootubeYouTubeSeek({fraction})")
 }
 
 /// Starts playback of the track (`id`) Continue Listening just restored: presses the player
