@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-15
+
+- Choose a custom accent in Settings → Appearance with the macOS color picker or a HEX code. Your color is saved on this Mac and included in settings backups. Dark colors are lightened for readability without changing the saved swatch.
+
+- New monochrome ribbon app icon: solid at small sizes and glass at larger sizes. The toolbar now starts with Back and Forward and groups media controls beside the account. Home remains available from View → Home (⇧⌘H).
+
 ## 0.10.0 — 2026-12-15
 
 - **DeArrow anti-clickbait (Settings → Connections):** opt-in replacement of clickbait video titles and thumbnails on YouTube cards and watch pages via the DeArrow API (hash-prefix lookup with automatic fallback).

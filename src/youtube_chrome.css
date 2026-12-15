@@ -63,7 +63,7 @@ tp-yt-app-drawer#guide #header {
   max-height: 84px !important;
   height: 84px !important;
   background: #0d1320 !important;
-  border: 1px solid rgba(56, 199, 255, 0.22) !important;
+  border: 1px solid rgb(var(--dootube-accent, 56 199 255) / 0.22) !important;
   border-radius: 12px !important;
   overflow: hidden !important;
 }

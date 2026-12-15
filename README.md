@@ -4,6 +4,12 @@
 
 A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the official websites. No Electron, no custom player.
 
+## What's new in [0.10.1](../../releases/tag/v0.10.1)
+
+- **New app icon:** the monochrome ribbon uses a solid mark at small sizes and a glass finish at larger sizes.
+- **Simpler toolbar:** Back and Forward now sit beside the window controls. Media actions are grouped next to your account. Use **View → Home** (⇧⌘H) to return to the current section's home page.
+- **Custom colors:** open **Settings → Appearance** (⌘,), pick a swatch or enter a HEX code such as `#FF905C`, then press Return. The toolbar, drawers, Mini Player and DooTube tools follow your color. Dark shades are lightened for contrast without changing the saved value. Settings backups include your custom color.
+
 ## YouTube tools in the Mac app
 
 Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTube Music keeps its own interface. **File → Export Tool Settings… / Import Tool Settings…** transfers preferences, subscription folders, timestamp bookmarks, and Music Pins as JSON, without credentials.
@@ -46,7 +52,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 
 - **YouTube and Music** in separate sections (⌘1 / ⌘2). Only one plays at a time.
 - **Opens straight into YouTube** with its own feed and sidebar, like youtube.com.
-- **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, Save, PiP, section-specific quick tools (Audio-Only and Chapters & Bookmarks on YouTube; Music Lyrics on Music), Up Next, and your account—styled in an obsidian-navy, crystal-cyan, and iridescent-violet palette matching the new glass ribbon icon. The official players remain unchanged.
+- **One slim bar** in the title bar row: Back/Forward, YouTube/Music, search, grouped media controls, and your account. Use the plus button to save a video to Up Next. The headphones and book open Audio-Only and Chapters & Bookmarks on YouTube; Music shows Lyrics instead. The official players remain unchanged.
 - **Google sign-in** in the app. Your existing WebKit session is retained.
 - **Up Next**: save videos with ⌘S, then reorder or remove them in the drawer. Click **Undo** to restore a removed video to its place with its watch progress. **Up Next → Undo Last Removal** stays available until the next list edit or switch. Keep several lists (Up Next → Lists) and move them between Macs with File → Export Lists… / Import Lists….
 - **Resume where you left off**: every YouTube video starts where you stopped watching it (Controls → Resume Videos Where You Left Off).
@@ -58,8 +64,8 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Open links from other apps**: select a YouTube link and choose Services → Open in DooTube, run `open -a DooTube <link>`, or use `dootube://open?url=<link>` and `dootube://search?q=<text>` links.
 - **Music Pins**: press ⌘D on a YouTube Music album or playlist to pin or unpin it. Press ⌘K to find a pin by name, or search “Music Pins” for recent pins.
 - **Command palette** (⌘K): find commands, Music Pins, timestamp bookmarks, Music lyrics lines, saved videos, and lists.
-- **Ambient accent**: toolbar highlights take their color from what you're watching or listening to, falling back to Crystal Cyan (`#38C7FF`).
-- **Settings** (⌘,): start section, accent color (including Crystal Cyan and Cobalt), Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide the Home logo, Back/Forward, video actions, tool buttons (Audio-Only, Chapters, Lyrics), and the Up Next count.
+- **Theme color** (Settings → Appearance): pick a color or enter a six-digit HEX code and press Return. Choose Custom to reuse it after switching to a preset or Ambient. Ambient follows the current video or track, falling back to Crystal Cyan (`#38C7FF`).
+- **Settings** (⌘,): start section, accent color (including Crystal Cyan and Cobalt), Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide Back/Forward, video actions, tool buttons (Audio-Only, Chapters, Lyrics), and the Up Next count.
 - **More playback tools** (Settings → Playback): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.

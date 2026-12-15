@@ -6,9 +6,22 @@ use objc2_app_kit::{
     NSHapticFeedbackPerformer,
 };
 
+/// CSS custom properties are inherited by DooTube's tools, including their shadow roots.
+/// Updating the accent must not reinstall scripts or reset the page's playback state.
+pub(crate) fn tint_page_tools(web: &WKWebView) {
+    let (r, g, b) = cinema_bar::accent();
+    let [r, g, b] = [r, g, b].map(|c| (c * 255.).round() as u8);
+    run_js(
+        web,
+        &format!(
+            "if (location.origin === 'https://www.youtube.com') document.documentElement.style.setProperty('--dootube-accent', '{r} {g} {b}')"
+        ),
+    );
+}
+
 impl AppDelegate {
     /// The image the accent comes from: the open video's thumbnail in YouTube, otherwise Music's
-    /// artwork while it has a track. `None` keeps the icon's teal.
+    /// artwork while it has a track. `None` keeps the default cyan.
     fn accent_source(&self) -> Option<String> {
         let ivars = self.ivars();
         let video = (ivars.mode.get() == Mode::YouTube)
@@ -56,10 +69,26 @@ impl AppDelegate {
         }
     }
 
-    fn apply_accent(&self, rgb: (f64, f64, f64)) {
+    fn apply_accent(&self, rgb: Rgb) {
         let ivars = self.ivars();
-        if let Some(bar) = ivars.bar.get() {
+        let changed = cinema_bar::accent() != rgb;
+        if changed && let Some(bar) = ivars.bar.get() {
             bar.set_accent(rgb);
+            bar.set_saved(self.save_state_for_current());
+            if let Some(pane) = self.pane(Mode::YouTube)
+                && pane.loaded.get()
+            {
+                tint_page_tools(&pane.web);
+            }
+            if self.bookmarks_visible() {
+                self.refresh_bookmarks_panel();
+            }
+            if self.lyrics_visible() {
+                self.refresh_lyrics_panel();
+            }
+            if ivars.queue_panel.get().is_some_and(|panel| !panel.isHidden()) {
+                self.reload_sidebar();
+            }
         }
         let border = motion::color(rgb, 0.38);
         if let Some(panel) = ivars.queue_panel.get() {

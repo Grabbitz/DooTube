@@ -14,7 +14,7 @@ use crate::{
     web::Mode,
 };
 
-// Deep obsidian-navy base matching the crystal glass ribbon logo.
+// Deep obsidian-navy base for the native chrome.
 pub fn background_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.043, 0.055, 0.078, 1.)
 }
@@ -24,9 +24,13 @@ pub fn raised_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.059, 0.082, 0.133, 1.)
 }
 
-/// Iridescent violet highlight for saved bookmarks and counts.
+/// Saved items keep their violet highlight in the default cyan theme.
 pub fn highlight_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.639, 0.522, 1.0, 1.)
+    if accent() == BRAND_CYAN {
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.639, 0.522, 1.0, 1.)
+    } else {
+        accent_alpha(1.)
+    }
 }
 
 /// Amber for warning and error notices.
@@ -34,19 +38,19 @@ pub fn warm_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.949, 0.722, 0.294, 1.)
 }
 
-/// Cool frosted glass one-point edge of controls and floating surfaces.
+/// One-point edge of controls and floating surfaces.
 pub fn hairline_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.48, 0.80, 1.0, 0.15)
+    accent_alpha(0.15)
 }
 
-/// Primary crystal cyan from the glass ribbon logo.
+/// Default crystal cyan accent.
 pub const BRAND_CYAN: (f64, f64, f64) = (0.220, 0.780, 1.0);
 
 /// Teal preset accent.
 pub const TEAL: (f64, f64, f64) = (0.271, 0.878, 0.796);
 
 thread_local! {
-    /// The chrome's accent: [`BRAND_CYAN`], or a color taken from what is playing.
+    /// The current preset, custom color, or accent sampled from what's playing.
     static ACCENT: Cell<(f64, f64, f64)> = const { Cell::new(BRAND_CYAN) };
 }
 
@@ -81,7 +85,6 @@ pub struct CinemaBar {
     pub root: Retained<NSBox>,
     pub back: Retained<NSButton>,
     pub forward: Retained<NSButton>,
-    pub home: Retained<NSButton>,
     pub youtube: Retained<NSButton>,
     pub music: Retained<NSButton>,
     pub save: Retained<NSButton>,
@@ -95,9 +98,10 @@ pub struct CinemaBar {
     /// The surface around `search`; the suggestions list hangs under it.
     pub search_frame: Retained<NSBox>,
     left: Retained<NSStackView>,
-    right: Retained<NSStackView>,
+    actions: Retained<NSStackView>,
+    action_group: Retained<NSBox>,
+    divider: Retained<NSBox>,
     search_margins: [Retained<NSLayoutConstraint>; 2],
-    home_pill: Retained<NSBox>,
     nav: Retained<NSStackView>,
     save_pill: Retained<NSBox>,
     pip_pill: Retained<NSBox>,
@@ -135,13 +139,6 @@ impl CinemaBar {
         root.setFillColor(&NSColor::clearColor());
         root.setContentViewMargins(NSSize::new(0., 0.));
         root.setTranslatesAutoresizingMaskIntoConstraints(false);
-
-        // The app's own icon is the brand mark and the way home.
-        let home = icon_button(mtm, "play.fill", "Home");
-        if let Some(icon) = ui::app_icon(mtm) {
-            home.setImage(Some(&ui::rounded_image(&icon, 32., 0.)));
-            home.setImageScaling(NSImageScaling::ScaleNone);
-        }
 
         let back = icon_button(mtm, "chevron.left", "Back");
         let forward = icon_button(mtm, "chevron.right", "Forward");
@@ -222,20 +219,16 @@ impl CinemaBar {
         glyph.setImage(symbol("magnifyingglass", "Search").as_deref());
         glyph.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         glyph.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let search_frame = ui::surface(
-            mtm,
-            CONTROL_RADIUS,
-            &NSColor::colorWithSRGBRed_green_blue_alpha(0.35, 0.72, 1.0, 0.07),
-        );
+        let search_frame = ui::surface(mtm, CONTROL_RADIUS, &accent_alpha(0.07));
         search_frame.addSubview(&glyph);
         search_frame.addSubview(&search);
 
-        let save = icon_button(mtm, "bookmark", "Save video");
-        let pip = icon_button(mtm, "pip.enter", "Picture in Picture");
-        let audio_only = icon_button(mtm, "waveform", "Audio-Only Mode");
-        let chapters = icon_button(mtm, "list.bullet.indent", "Chapters & Bookmarks");
+        let save = icon_button(mtm, "plus.circle", "Save video");
+        let pip = icon_button(mtm, "pip", "Picture in Picture");
+        let audio_only = icon_button(mtm, "headphones", "Audio-Only Mode");
+        let chapters = icon_button(mtm, "book", "Chapters & Bookmarks");
         let lyrics = icon_button(mtm, "quote.bubble", "Music Lyrics");
-        let queue = icon_button(mtm, "list.bullet", "Up Next");
+        let queue = icon_button(mtm, "play.square.stack", "Up Next");
         let count = NSTextField::labelWithString(&ns("0"), mtm);
         count.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
             13.,
@@ -246,24 +239,43 @@ impl CinemaBar {
         count.setAccessibilityLabel(Some(&ns("Queued items")));
         let account = icon_button(mtm, "person.crop.circle", "Account");
 
-        let home_pill = hover_pill(mtm, &home);
         let save_pill = hover_pill(mtm, &save);
         let pip_pill = hover_pill(mtm, &pip);
         let audio_only_pill = hover_pill(mtm, &audio_only);
         let chapters_pill = hover_pill(mtm, &chapters);
         let lyrics_pill = hover_pill(mtm, &lyrics);
         let left = horizontal(mtm, 12.);
-        left.addArrangedSubview(&home_pill);
         left.addArrangedSubview(&nav);
         left.addArrangedSubview(&switch);
-        let right = horizontal(mtm, 4.);
-        right.addArrangedSubview(&save_pill);
-        right.addArrangedSubview(&pip_pill);
-        right.addArrangedSubview(&audio_only_pill);
-        right.addArrangedSubview(&chapters_pill);
-        right.addArrangedSubview(&lyrics_pill);
-        right.addArrangedSubview(&hover_pill(mtm, &queue));
-        right.addArrangedSubview(&count);
+
+        // One quiet surface for media actions; the account stays separate.
+        let actions = horizontal(mtm, 6.);
+        actions.addArrangedSubview(&save_pill);
+        actions.addArrangedSubview(&pip_pill);
+        actions.addArrangedSubview(&audio_only_pill);
+        actions.addArrangedSubview(&chapters_pill);
+        actions.addArrangedSubview(&lyrics_pill);
+        actions.addArrangedSubview(&hover_pill(mtm, &queue));
+        actions.addArrangedSubview(&count);
+        let group = ui::surface(mtm, CONTROL_RADIUS + 2., &accent_alpha(0.07));
+        group.setBorderWidth(0.);
+        group.addSubview(&actions);
+        activate(&[
+            actions
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&group.leadingAnchor(), 4.),
+            actions
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&group.trailingAnchor(), -4.),
+            actions
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&group.topAnchor(), 2.),
+            actions
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&group.bottomAnchor(), -2.),
+        ]);
+        let right = horizontal(mtm, 10.);
+        right.addArrangedSubview(&group);
         right.addArrangedSubview(&hover_pill(mtm, &account));
         let divider = ui::surface(mtm, 0., &hairline_color());
         divider.setBorderWidth(0.);
@@ -356,7 +368,6 @@ impl CinemaBar {
             root,
             back,
             forward,
-            home,
             youtube,
             music,
             save,
@@ -369,9 +380,10 @@ impl CinemaBar {
             search,
             search_frame,
             left,
-            right,
+            actions,
+            action_group: group,
+            divider,
             search_margins,
-            home_pill,
             nav,
             save_pill,
             pip_pill,
@@ -450,10 +462,12 @@ impl CinemaBar {
 
     /// Updates the selection, playback bars, and focused search outline.
     pub fn set_accent(&self, rgb: (f64, f64, f64)) {
-        if accent() == rgb {
-            return;
-        }
         ACCENT.with(|accent| accent.set(rgb));
+        let fill = accent_alpha(0.07);
+        self.search_frame.setFillColor(&fill);
+        self.action_group.setFillColor(&fill);
+        self.divider.setFillColor(&hairline_color());
+        self.count.setTextColor(Some(&highlight_color()));
         search_border(&self.search_frame, self.search.currentEditor().is_some());
         self.indicator.setFillColor(&accent_alpha(0.15));
         for bar in &self.bars {
@@ -505,13 +519,9 @@ impl CinemaBar {
 
     pub fn set_saved(&self, saved: Option<bool>) {
         let (name, tip, color) = match saved {
-            Some(true) => ("bookmark.fill", "Saved in Up Next", highlight_color()),
-            Some(false) => ("bookmark", "Save video", icon_color()),
-            None => (
-                "bookmark",
-                "Save unavailable",
-                NSColor::tertiaryLabelColor(),
-            ),
+            Some(true) => ("checkmark.circle.fill", "Saved in Up Next", highlight_color()),
+            Some(false) => ("plus.circle", "Save video", icon_color()),
+            None => ("plus.circle", "Save unavailable", icon_color()),
         };
         self.save.setImage(symbol(name, tip).as_deref());
         self.save.setToolTip(Some(&ns(tip)));
@@ -548,21 +558,13 @@ impl CinemaBar {
 
     pub fn set_compact(&self, compact: bool) {
         self.left.setSpacing(if compact { 6. } else { 12. });
-        self.right.setSpacing(if compact { 2. } else { 4. });
+        self.actions.setSpacing(if compact { 2. } else { 6. });
         let margin = if compact { 8. } else { 16. };
         self.search_margins[0].setConstant(margin);
         self.search_margins[1].setConstant(-margin);
     }
 
-    pub fn set_visible_controls(
-        &self,
-        home: bool,
-        nav: bool,
-        video: bool,
-        tools: bool,
-        count: bool,
-    ) {
-        self.home_pill.setHidden(!home);
+    pub fn set_visible_controls(&self, nav: bool, video: bool, tools: bool, count: bool) {
         self.nav.setHidden(!nav);
         self.save_pill.setHidden(!video);
         self.pip_pill.setHidden(!video);
@@ -676,9 +678,7 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             if !any_disabled_button(self) {
-                self.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-                    0.35, 0.75, 1.0, 0.13,
-                ));
+                self.setFillColor(&accent_alpha(0.13));
             }
         }
 
@@ -742,7 +742,7 @@ fn icon_button(mtm: MainThreadMarker, name: &str, description: &str) -> Retained
     button.setTitle(&ns(""));
     button.setImage(symbol(name, description).as_deref());
     button.setImageScaling(NSImageScaling::ScaleProportionallyDown);
-    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(16., unsafe {
+    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(17., unsafe {
         NSFontWeightMedium
     });
     button.setSymbolConfiguration(Some(&config));

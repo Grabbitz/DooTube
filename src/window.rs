@@ -71,7 +71,6 @@ impl AppDelegate {
         for (button, action) in [
             (&bar.back, sel!(goBack:)),
             (&bar.forward, sel!(goForward:)),
-            (&bar.home, sel!(goHome:)),
             (&bar.youtube, sel!(showYouTube:)),
             (&bar.music, sel!(showMusic:)),
             (&bar.save, sel!(saveCurrentVideo:)),

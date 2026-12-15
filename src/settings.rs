@@ -3,9 +3,9 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField,
-    NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem,
-    NSUserInterfaceItemIdentification, NSViewController,
+    NSAccessibility, NSColorSpace, NSColorWell, NSColorWellStyle, NSGridCellPlacement,
+    NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField, NSTabViewController,
+    NSTabViewControllerTabStyle, NSTabViewItem, NSUserInterfaceItemIdentification, NSViewController,
 };
 use objc2_foundation::NSUserDefaults;
 
@@ -20,8 +20,8 @@ pub(crate) const AUTO_NEXT: &str = "PlayUpNextAutomatically";
 pub(crate) const AUTO_NEXT_SECONDS: &str = "AutoNextSeconds";
 pub(crate) const BACKGROUND: &str = "KeepPlayingInBackground";
 pub(crate) const ACCENT: &str = "Accent";
+const CUSTOM_ACCENT: &str = "CustomAccent";
 const TOOLBAR_SPACING: &str = "ToolbarSpacing";
-const TOOLBAR_HOME: &str = "ToolbarShowHome";
 const TOOLBAR_NAVIGATION: &str = "ToolbarShowNavigation";
 const TOOLBAR_VIDEO_ACTIONS: &str = "ToolbarShowVideoActions";
 const TOOLBAR_TOOLS: &str = "ToolbarShowTools";
@@ -39,6 +39,7 @@ pub(crate) enum Kind {
     Toggle(bool),
     /// Menu titles and stored values; the first is the default.
     Choice(&'static [(&'static str, &'static str)]),
+    Color,
     Text(bool),
     Button(&'static str),
 }
@@ -50,7 +51,7 @@ pub(crate) struct Setting {
     pub kind: Kind,
 }
 
-const ACCENTS: [(&str, &str); 9] = [
+const ACCENTS: &[(&str, &str)] = &[
     ("Ambient (from what's playing)", "ambient"),
     ("Crystal Cyan", "cyan"),
     ("Cobalt", "cobalt"),
@@ -60,7 +61,59 @@ const ACCENTS: [(&str, &str); 9] = [
     ("Rose", "rose"),
     ("Ocean", "ocean"),
     ("Lime", "lime"),
+    ("Custom", "custom"),
 ];
+
+fn parse_hex(text: &str) -> Option<Rgb> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    let channel = |shift: u32| ((value >> shift) & 255) as f64 / 255.;
+    Some((channel(16), channel(8), channel(0)))
+}
+
+fn hex_color(rgb: Rgb) -> String {
+    let [r, g, b] = [rgb.0, rgb.1, rgb.2].map(|c| (c * 255.).round() as u8);
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn custom_accent() -> Rgb {
+    NSUserDefaults::standardUserDefaults()
+        .stringForKey(&ns(CUSTOM_ACCENT))
+        .and_then(|s| parse_hex(&s.to_string()))
+        .unwrap_or(cinema_bar::BRAND_CYAN)
+}
+
+/// Keep the original swatch and HEX value, but lift dark inks on the dark chrome.
+fn readable_accent(rgb: Rgb) -> Rgb {
+    let (r, g, b) = rgb;
+    let linear = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (linear(r), linear(g), linear(b));
+    let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // At least 4.5:1 against the dark panel.
+    if luminance >= 0.22 {
+        return rgb;
+    }
+    let mix = (0.22 - luminance) / (1. - luminance);
+    let lift = |c: f64| {
+        let v = c * (1. - mix) + mix;
+        if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        }
+    };
+    (lift(r), lift(g), lift(b))
+}
 
 /// A fixed accent color, or `None` for the ambient one.
 pub(crate) fn accent_preset() -> Option<Rgb> {
@@ -73,6 +126,7 @@ pub(crate) fn accent_preset() -> Option<Rgb> {
         "rose" => Some((1., 0.42, 0.58)),
         "ocean" => Some((0.302, 0.62, 1.)),
         "lime" => Some((0.62, 0.902, 0.29)),
+        "custom" => Some(readable_accent(custom_accent())),
         _ => None,
     }
 }
@@ -181,19 +235,19 @@ const APPEARANCE: &[Setting] = &[
         key: ACCENT,
         title: "Accent color",
         detail: "Ambient takes the color of the video's thumbnail or the track's artwork.",
-        kind: Kind::Choice(&ACCENTS),
+        kind: Kind::Choice(ACCENTS),
+    },
+    Setting {
+        key: CUSTOM_ACCENT,
+        title: "Custom color",
+        detail: "Pick a color or enter #RRGGBB and press Return. Dark colors are lightened for contrast.",
+        kind: Kind::Color,
     },
     Setting {
         key: TOOLBAR_SPACING,
         title: "Toolbar spacing",
         detail: "",
         kind: Kind::Choice(&[("Comfortable", "comfortable"), ("Compact", "compact")]),
-    },
-    Setting {
-        key: TOOLBAR_HOME,
-        title: "Show the Home logo",
-        detail: "",
-        kind: Kind::Toggle(true),
     },
     Setting {
         key: TOOLBAR_NAVIGATION,
@@ -459,6 +513,7 @@ pub(crate) fn backup_native() -> serde_json::Value {
         let value = match setting.kind {
             Kind::Toggle(_) => serde_json::json!(flag(setting.key)),
             Kind::Choice(_) => serde_json::json!(choice(setting.key)),
+            Kind::Color => serde_json::Value::String(hex_color(custom_accent())),
             Kind::Text(_) | Kind::Button(_) => continue,
         };
         map.insert(setting.key.to_owned(), value);
@@ -468,11 +523,17 @@ pub(crate) fn backup_native() -> serde_json::Value {
 
 pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
     let map = value.as_object().ok_or("Invalid native settings")?;
-    let all: Vec<_> = GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE).collect();
-    if map.len() != all.len() {
+    // Older backups included the now-removed Home logo toggle. Restore only current settings.
+    let legacy_home = map
+        .get("ToolbarShowHome")
+        .is_some_and(serde_json::Value::is_boolean);
+    let missing_color = !map.contains_key(CUSTOM_ACCENT);
+    if map.len() + usize::from(missing_color)
+        != GENERAL.len() + PLAYBACK.len() + APPEARANCE.len() + usize::from(legacy_home)
+    {
         return Err("Incomplete native settings".into());
     }
-    for setting in all {
+    for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
         let valid = match setting.kind {
             Kind::Toggle(_) => map
                 .get(setting.key)
@@ -481,6 +542,9 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
                 .get(setting.key)
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|value| options.iter().any(|(_, allowed)| *allowed == value)),
+            // Backups from before custom colors have only the preset name.
+            Kind::Color if missing_color => value[ACCENT] != "custom",
+            Kind::Color => value[setting.key].as_str().and_then(parse_hex).is_some(),
             Kind::Text(_) | Kind::Button(_) => false,
         };
         if !valid {
@@ -491,12 +555,28 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
 }
 
 impl AppDelegate {
+    fn set_custom_accent(&self, hex: &str) {
+        set_choice(CUSTOM_ACCENT, hex);
+        // The native picker can change the color while the HEX field still owns the editor.
+        // Only an explicit color change should replace an in-progress edit.
+        for (key, control) in self.ivars().settings_controls.borrow().iter() {
+            if *key == CUSTOM_ACCENT && let Some(field) = control.downcast_ref::<NSTextField>() {
+                field.setStringValue(&ns(hex));
+                break;
+            }
+        }
+    }
+
     pub(crate) fn restore_native_settings(&self, value: &serde_json::Value) {
+        // Load the swatch before applying the active preset.
+        if let Some(hex) = value[CUSTOM_ACCENT].as_str() {
+            self.set_custom_accent(hex);
+        }
         for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
             match setting.kind {
                 Kind::Toggle(_) => set_flag(setting.key, value[setting.key].as_bool().unwrap()),
                 Kind::Choice(_) => set_choice(setting.key, value[setting.key].as_str().unwrap()),
-                Kind::Text(_) | Kind::Button(_) => continue,
+                Kind::Color | Kind::Text(_) | Kind::Button(_) => continue,
             }
             self.apply_setting(setting.key);
         }
@@ -569,6 +649,20 @@ impl AppDelegate {
                     };
                     (NSView::new(mtm), checkbox.into_super())
                 }
+                Kind::Color => {
+                    let well = NSColorWell::new(mtm);
+                    well.setColorWellStyle(NSColorWellStyle::Expanded);
+                    well.setSupportsAlpha(false);
+                    well.setContinuous(false);
+                    well.setAccessibilityLabel(Some(&ns(setting.title)));
+                    unsafe {
+                        well.setTarget(Some(target));
+                        well.setAction(Some(sel!(settingChanged:)));
+                    }
+                    let label =
+                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                    (label.into_super().into_super(), well.into_super())
+                }
                 Kind::Text(secure) => {
                     let field: Retained<NSTextField> = if secure {
                         NSSecureTextField::new(mtm).into_super()
@@ -628,7 +722,33 @@ impl AppDelegate {
             cell.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             cell.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
             cell.setSpacing(3.);
-            cell.addArrangedSubview(&control);
+            if matches!(setting.kind, Kind::Color) {
+                let field = NSTextField::new(mtm);
+                field.setIdentifier(Some(&ns(setting.key)));
+                field.setPlaceholderString(Some(ns_string!("#RRGGBB")));
+                field.setAccessibilityLabel(Some(ns_string!("Custom accent hex code")));
+                unsafe {
+                    field.setTarget(Some(target));
+                    field.setAction(Some(sel!(settingChanged:)));
+                }
+                ui::activate(&[
+                    control.widthAnchor().constraintEqualToConstant(60.),
+                    control.heightAnchor().constraintEqualToConstant(26.),
+                    field.widthAnchor().constraintEqualToConstant(104.),
+                ]);
+                let row = NSStackView::new(mtm);
+                row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+                row.setSpacing(8.);
+                row.addArrangedSubview(&control);
+                row.addArrangedSubview(&field);
+                cell.addArrangedSubview(&row);
+                self.ivars()
+                    .settings_controls
+                    .borrow_mut()
+                    .push((setting.key, field.into_super()));
+            } else {
+                cell.addArrangedSubview(&control);
+            }
             if !setting.detail.is_empty() || matches!(setting.kind, Kind::Text(_)) {
                 let detail_text = if matches!(setting.kind, Kind::Text(_)) {
                     if matches!(setting.kind, Kind::Text(true)) {
@@ -690,7 +810,18 @@ impl AppDelegate {
     /// Shows every control's current value (menus may have changed some).
     pub(crate) fn refresh_settings(&self) {
         for (key, control) in self.ivars().settings_controls.borrow().iter() {
-            if let Some(field) = control.downcast_ref::<NSTextField>() {
+            if let Some(well) = control.downcast_ref::<NSColorWell>() {
+                let color = motion::color(custom_accent(), 1.);
+                if well.color() != color {
+                    well.setColor(&color);
+                }
+            } else if let Some(field) = control.downcast_ref::<NSTextField>() {
+                if *key == CUSTOM_ACCENT {
+                    if field.currentEditor().is_none() {
+                        field.setStringValue(&ns(&hex_color(custom_accent())));
+                    }
+                    continue;
+                }
                 if field.currentEditor().is_none() {
                     field.setStringValue(&ns(&power_prefs::field_value(key)));
                 }
@@ -727,7 +858,33 @@ impl AppDelegate {
         let Some(setting) = setting(&key) else {
             return;
         };
-        if let Some(field) = control.downcast_ref::<NSTextField>() {
+        if matches!(setting.kind, Kind::Color) {
+            let rgb = if let Some(well) = control.downcast_ref::<NSColorWell>() {
+                let Some(color) = well
+                    .color()
+                    .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+                else {
+                    return;
+                };
+                (
+                    color.redComponent(),
+                    color.greenComponent(),
+                    color.blueComponent(),
+                )
+            } else if let Some(field) = control.downcast_ref::<NSTextField>() {
+                let Some(rgb) = parse_hex(&field.stringValue().to_string()) else {
+                    field.setStringValue(&ns(&hex_color(custom_accent())));
+                    unsafe { field.selectText(None) };
+                    self.show_notice("Use six hex digits, for example #38C7FF.");
+                    return;
+                };
+                rgb
+            } else {
+                return;
+            };
+            self.set_custom_accent(&hex_color(rgb));
+            set_choice(ACCENT, "custom");
+        } else if let Some(field) = control.downcast_ref::<NSTextField>() {
             let value = field.stringValue().to_string();
             let result = if matches!(setting.key, "watchedThreshold" | "speed") {
                 serde_json::from_str::<serde_json::Value>(&value)
@@ -821,9 +978,8 @@ impl AppDelegate {
             }
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
-            ACCENT => self.update_accent(),
+            ACCENT | CUSTOM_ACCENT => self.update_accent(),
             TOOLBAR_SPACING
-            | TOOLBAR_HOME
             | TOOLBAR_NAVIGATION
             | TOOLBAR_VIDEO_ACTIONS
             | TOOLBAR_TOOLS
@@ -839,7 +995,6 @@ impl AppDelegate {
         if let Some(bar) = self.ivars().bar.get() {
             bar.set_compact(choice(TOOLBAR_SPACING) == "compact");
             bar.set_visible_controls(
-                flag(TOOLBAR_HOME),
                 flag(TOOLBAR_NAVIGATION),
                 flag(TOOLBAR_VIDEO_ACTIONS),
                 flag(TOOLBAR_TOOLS),
@@ -874,6 +1029,22 @@ impl AppDelegate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_color_round_trips_and_rejects_malformed_input() {
+        for hex in ["#000000", "#FFFFFF", "#00B5F1", "#D40308"] {
+            assert_eq!(hex_color(parse_hex(hex).unwrap()), hex);
+        }
+        assert_eq!(hex_color(parse_hex("  f78ca2 ").unwrap()), "#F78CA2");
+        for bad in ["", "#abc", "+12345", "#AABBCCDD", "##FFFF00", "#AAสี", "#12gg45"] {
+            assert!(parse_hex(bad).is_none());
+        }
+        let light = parse_hex("#38C7FF").unwrap();
+        assert_eq!(readable_accent(light), light);
+        let (r, g, b) = readable_accent((0., 0., 0.));
+        assert!(r > 0.5 && r == g && g == b);
+    }
+
     #[test]
     fn validates_complete_native_backup_before_import() {
         let mut values = serde_json::Map::new();
@@ -881,12 +1052,26 @@ mod tests {
             let value = match item.kind {
                 Kind::Toggle(default) => serde_json::json!(default),
                 Kind::Choice(options) => serde_json::json!(options[0].1),
+                Kind::Color => serde_json::json!("#39AABB"),
                 Kind::Text(_) | Kind::Button(_) => unreachable!(),
             };
             values.insert(item.key.to_owned(), value);
         }
         let mut backup = serde_json::Value::Object(values);
         assert!(validate_native(&backup).is_ok());
+        backup[ACCENT] = serde_json::json!("custom");
+        assert!(validate_native(&backup).is_ok());
+        backup[CUSTOM_ACCENT] = serde_json::json!("invalid");
+        assert!(validate_native(&backup).is_err());
+        backup.as_object_mut().unwrap().remove(CUSTOM_ACCENT);
+        assert!(validate_native(&backup).is_err());
+        backup[ACCENT] = serde_json::json!("ambient");
+        assert!(validate_native(&backup).is_ok());
+        backup["ToolbarShowHome"] = serde_json::json!(true);
+        assert!(validate_native(&backup).is_ok());
+        backup["ToolbarShowHome"] = serde_json::json!("true");
+        assert!(validate_native(&backup).is_err());
+        backup.as_object_mut().unwrap().remove("ToolbarShowHome");
         backup[QUALITY] = serde_json::json!("not-a-quality");
         assert!(validate_native(&backup).is_err());
         backup.as_object_mut().unwrap().remove(QUALITY);

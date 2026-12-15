@@ -23,9 +23,9 @@
       .dt-folder-bar button, .dt-folder-bar input, .dt-folder-bar select, .dt-folder-membership { box-sizing:border-box; min-height:32px; padding:5px 10px; border:1px solid var(--yt-spec-10-percent-layer, #888); border-radius:16px; background:var(--yt-spec-base-background, #202020); color:var(--yt-spec-text-primary, inherit); font:inherit; }
       .dt-folder-bar button, .dt-folder-bar select, .dt-folder-membership { cursor:pointer; }
       .dt-folder-bar input { width:160px; }
-      .dt-folder-bar button:focus-visible, .dt-folder-bar input:focus-visible, .dt-folder-bar select:focus-visible, .dt-folder-membership:focus-visible { outline:2px solid #38c7ff; outline-offset:2px; }
+      .dt-folder-bar button:focus-visible, .dt-folder-bar input:focus-visible, .dt-folder-bar select:focus-visible, .dt-folder-membership:focus-visible { outline:2px solid rgb(var(--dootube-accent, 56 199 255)); outline-offset:2px; }
       .dt-folder-status { flex-basis:100%; color:var(--yt-spec-text-secondary); }
-      .dt-folder-error { position:fixed; z-index:2200; bottom:24px; left:24px; padding:12px 16px; border:1px solid rgba(56,199,255,0.28); border-radius:10px; background:#0d1320; color:#eaf3ff; font-size:14px; }
+      .dt-folder-error { position:fixed; z-index:2200; bottom:24px; left:24px; padding:12px 16px; border:1px solid rgb(var(--dootube-accent, 56 199 255) / 0.28); border-radius:10px; background:#0d1320; color:#eaf3ff; font-size:14px; }
       .dt-folder-membership { display:block; max-width:100%; margin:8px 0; font-size:12px; }
     `;
     document.documentElement.append(style);

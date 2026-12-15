@@ -54,21 +54,22 @@
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
-      :host { position: fixed; right: 18px; bottom: 18px; z-index: 2000; color-scheme: dark; font: 13px/1.45 system-ui, sans-serif; color: #eaf3ff; }
+      :host { position: fixed; right: 18px; bottom: 24px; z-index: 2000; color-scheme: dark; font: 13px/1.45 system-ui, sans-serif; color: #eaf3ff; --accent: var(--dootube-accent, 56 199 255); }
       * { box-sizing: border-box; }
-      details { width: min(370px, calc(100vw - 36px)); background: #0d1320; border: 1px solid rgba(56, 199, 255, 0.25); border-radius: 12px; box-shadow: 0 12px 35px #000a; overflow: hidden; }
+      details { width: min(370px, calc(100vw - 36px)); background: #0d1320; border: 1px solid rgb(var(--accent) / 0.25); border-radius: 12px; box-shadow: 0 12px 35px #000a; overflow: hidden; }
       summary { cursor: pointer; padding: 12px 15px; font-weight: 700; letter-spacing: .03em; }
       .body { padding: 0 15px 15px; }
       p { color: #9eb2cc; margin: 0 0 10px; }
       input { width: 100%; background: #141f33; border: 1px solid #283b56; border-radius: 6px; color: #eff6ff; padding: 8px; font: inherit; }
       .actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 9px 0; }
       button { background: #1a2942; color: #eaf3ff; border: 1px solid #283b56; border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; }
-      button:hover:not(:disabled) { background: #253c5e; border-color: rgba(56, 199, 255, 0.45); }
-      button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #38c7ff; outline-offset: 2px; }
+      button:hover:not(:disabled) { background: rgb(var(--accent) / 0.16); border-color: rgb(var(--accent) / 0.45); }
+      button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
       button:disabled { opacity: .5; cursor: default; }
       .results { max-height: min(38vh, 300px); overflow-y: auto; }
       .row { display: flex; width: 100%; text-align: left; align-items: baseline; gap: 10px; border: 0; border-radius: 0; border-top: 1px solid #1e2d45; background: none; padding: 8px 2px; }
-      .time { color: #38c7ff; font-variant-numeric: tabular-nums; flex: none; }
+      .time { color: rgb(var(--accent)); font-variant-numeric: tabular-nums; flex: none; }
+      .row:hover .time { color: inherit; }
       .status { min-height: 1.4em; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
       .summary-text { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
     `;

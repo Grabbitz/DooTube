@@ -551,6 +551,9 @@ define_class!(
             if let Some(pane) = self.pane_of(web_view) {
                 pane.loaded.set(true);
                 pane.failed.set(false);
+                if self.mode_of(web_view) == Some(Mode::YouTube) {
+                    effects::tint_page_tools(web_view);
+                }
                 self.show_active_pane();
             }
         }
