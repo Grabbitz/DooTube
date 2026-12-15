@@ -76,6 +76,9 @@ impl AppDelegate {
             (&bar.music, sel!(showMusic:)),
             (&bar.save, sel!(saveCurrentVideo:)),
             (&bar.pip, sel!(togglePictureInPicture:)),
+            (&bar.audio_only, sel!(toggleAudioOnly:)),
+            (&bar.chapters, sel!(toggleBookmarksDrawer:)),
+            (&bar.lyrics, sel!(toggleLyrics:)),
             (&bar.queue, sel!(toggleQueue:)),
             (&bar.account, sel!(showAccountMenu:)),
         ] {

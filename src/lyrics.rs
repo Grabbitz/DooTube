@@ -2,8 +2,8 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSFontWeightMedium, NSFontWeightSemibold, NSScrollView,
-    NSSearchField,
+    NSAnimatablePropertyContainer, NSFontWeightMedium, NSFontWeightSemibold, NSPasteboard,
+    NSPasteboardTypeString, NSScrollView, NSSearchField,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,6 +14,12 @@ pub(crate) struct LyricsState {
     pub text: String,
     pub source: String,
     pub status: String,
+    pub synced: bool,
+    pub active_line: Option<usize>,
+}
+
+pub(crate) fn clamped_active_line(line_count: usize, active_line: Option<usize>) -> Option<usize> {
+    active_line.filter(|&idx| idx < line_count)
 }
 
 pub(crate) fn filter_lyrics(text: &str, query: &str) -> Vec<String> {
@@ -34,6 +40,7 @@ pub(crate) struct LyricsPanel {
     pub song_title: Retained<NSTextField>,
     pub song_artist: Retained<NSTextField>,
     pub search: Retained<NSSearchField>,
+    pub lines_stack: Retained<NSStackView>,
     pub body: Retained<NSTextField>,
     pub source: Retained<NSTextField>,
     pub open: Cell<bool>,
@@ -77,6 +84,17 @@ impl AppDelegate {
             NSFontWeightSemibold
         })));
         heading.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        let copy = NSButton::new(mtm);
+        copy.setTitle(ns_string!(""));
+        copy.setImage(ui::symbol("doc.on.doc", "Copy Lyrics").as_deref());
+        copy.setBordered(false);
+        copy.setToolTip(Some(ns_string!("Copy Lyrics")));
+        copy.setTranslatesAutoresizingMaskIntoConstraints(false);
+        unsafe {
+            copy.setTarget(Some(self));
+            copy.setAction(Some(sel!(copyLyrics:)));
+        }
 
         let refresh = NSButton::new(mtm);
         refresh.setTitle(ns_string!(""));
@@ -129,6 +147,12 @@ impl AppDelegate {
         let doc = doc.into_super();
         doc.setTranslatesAutoresizingMaskIntoConstraints(false);
 
+        let lines_stack = NSStackView::new(mtm);
+        lines_stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        lines_stack.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
+        lines_stack.setSpacing(6.);
+        lines_stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+
         let body = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
         body.setFont(Some(&NSFont::systemFontOfSize(14.)));
         body.setSelectable(true);
@@ -144,12 +168,14 @@ impl AppDelegate {
         stack.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
         stack.setSpacing(12.);
         stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+        stack.addArrangedSubview(&lines_stack);
         stack.addArrangedSubview(&body);
         stack.addArrangedSubview(&source);
         doc.addSubview(&stack);
         scroll.setDocumentView(Some(&doc));
 
         drawer.addSubview(&heading);
+        drawer.addSubview(&copy);
         drawer.addSubview(&refresh);
         drawer.addSubview(&close);
         drawer.addSubview(&song_title);
@@ -199,6 +225,12 @@ impl AppDelegate {
             heading
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+            copy.centerYAnchor()
+                .constraintEqualToAnchor(&heading.centerYAnchor()),
+            copy.trailingAnchor()
+                .constraintEqualToAnchor_constant(&refresh.leadingAnchor(), -2.),
+            copy.widthAnchor().constraintEqualToConstant(32.),
+            copy.heightAnchor().constraintEqualToConstant(32.),
             refresh
                 .centerYAnchor()
                 .constraintEqualToAnchor(&heading.centerYAnchor()),
@@ -266,6 +298,9 @@ impl AppDelegate {
             stack
                 .bottomAnchor()
                 .constraintEqualToAnchor(&doc.bottomAnchor()),
+            lines_stack
+                .widthAnchor()
+                .constraintEqualToAnchor(&stack.widthAnchor()),
             body.widthAnchor()
                 .constraintEqualToAnchor(&stack.widthAnchor()),
             source
@@ -282,6 +317,7 @@ impl AppDelegate {
             song_title,
             song_artist,
             search,
+            lines_stack,
             body,
             source,
             open: Cell::new(false),
@@ -372,9 +408,26 @@ impl AppDelegate {
             text: report.text,
             source: report.source,
             status: report.status,
+            synced: report.synced,
+            active_line: report.active_line,
         };
         *self.ivars().lyrics.borrow_mut() = state;
         self.refresh_lyrics_panel();
+    }
+
+    pub(crate) fn copy_lyrics(&self) {
+        let text = self.ivars().lyrics.borrow().text.clone();
+        if text.trim().is_empty() {
+            self.show_notice("No lyrics loaded to copy.");
+            return;
+        }
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        if board.setString_forType(&ns(&text), unsafe { NSPasteboardTypeString }) {
+            self.show_notice("Copied lyrics to clipboard.");
+        } else {
+            self.show_notice("Couldn't write to the clipboard.");
+        }
     }
 
     pub(crate) fn refresh_lyrics_panel(&self) {
@@ -399,23 +452,65 @@ impl AppDelegate {
         panel.song_artist.setStringValue(&ns(&artist));
         panel.song_artist.setHidden(artist.is_empty());
 
+        for view in panel.lines_stack.arrangedSubviews().iter() {
+            panel.lines_stack.removeArrangedSubview(&view);
+            view.removeFromSuperview();
+        }
+
         let query = panel.search.stringValue().to_string();
         if !state.text.trim().is_empty() {
             let lines = filter_lyrics(&state.text, &query);
             if lines.is_empty() {
+                panel.lines_stack.setHidden(true);
+                panel.body.setHidden(false);
                 panel
                     .body
                     .setStringValue(ns_string!("No lyric lines match your search."));
                 panel
                     .body
                     .setTextColor(Some(&NSColor::secondaryLabelColor()));
+            } else if state.synced && query.trim().is_empty() {
+                panel.lines_stack.setHidden(false);
+                panel.body.setHidden(true);
+                let mtm = self.mtm();
+                let active_idx = clamped_active_line(lines.len().min(300), state.active_line);
+                let mut active_view: Option<Retained<NSTextField>> = None;
+                let highlight = cinema_bar::accent_alpha(1.);
+                let muted = NSColor::secondaryLabelColor();
+                for (idx, line) in lines.into_iter().take(300).enumerate() {
+                    let is_active = active_idx == Some(idx);
+                    let row = NSTextField::wrappingLabelWithString(&ns(&line), mtm);
+                    row.setSelectable(true);
+                    let font = if is_active {
+                        NSFont::systemFontOfSize_weight(15., unsafe { NSFontWeightSemibold })
+                    } else {
+                        NSFont::systemFontOfSize(14.)
+                    };
+                    row.setFont(Some(&font));
+                    row.setTextColor(Some(if is_active { &highlight } else { &muted }));
+                    row.setTranslatesAutoresizingMaskIntoConstraints(false);
+                    panel.lines_stack.addArrangedSubview(&row);
+                    ui::activate(&[row
+                        .widthAnchor()
+                        .constraintEqualToAnchor(&panel.lines_stack.widthAnchor())]);
+                    if is_active {
+                        active_view = Some(row);
+                    }
+                }
+                if let Some(row) = active_view {
+                    row.scrollRectToVisible(row.bounds());
+                }
             } else {
+                panel.lines_stack.setHidden(true);
+                panel.body.setHidden(false);
                 panel.body.setStringValue(&ns(&lines.join("\n")));
                 panel.body.setTextColor(Some(&NSColor::labelColor()));
             }
             panel.source.setStringValue(&ns(&state.source));
             panel.source.setHidden(state.source.trim().is_empty());
         } else {
+            panel.lines_stack.setHidden(true);
+            panel.body.setHidden(false);
             let placeholder = match state.status.as_str() {
                 "loading" => "Loading lyrics from YouTube Music…",
                 "unavailable" => "Lyrics aren't available for this track on YouTube Music.",
@@ -447,5 +542,8 @@ mod tests {
             vec!["Second Chorus Line".to_owned()]
         );
         assert!(filter_lyrics(lyrics, "missing").is_empty());
+        assert_eq!(clamped_active_line(3, Some(1)), Some(1));
+        assert_eq!(clamped_active_line(3, Some(3)), None);
+        assert_eq!(clamped_active_line(0, Some(0)), None);
     }
 }

@@ -24,6 +24,7 @@ const TOOLBAR_SPACING: &str = "ToolbarSpacing";
 const TOOLBAR_HOME: &str = "ToolbarShowHome";
 const TOOLBAR_NAVIGATION: &str = "ToolbarShowNavigation";
 const TOOLBAR_VIDEO_ACTIONS: &str = "ToolbarShowVideoActions";
+const TOOLBAR_TOOLS: &str = "ToolbarShowTools";
 const TOOLBAR_QUEUE_COUNT: &str = "ToolbarShowQueueCount";
 pub(crate) const REDUCE_MOTION: &str = "ReduceMotion";
 pub(crate) const HIDE_SHORTS: &str = "HideShorts";
@@ -200,6 +201,12 @@ const APPEARANCE: &[Setting] = &[
         key: TOOLBAR_VIDEO_ACTIONS,
         title: "Show Save and Picture in Picture buttons",
         detail: "",
+        kind: Kind::Toggle(true),
+    },
+    Setting {
+        key: TOOLBAR_TOOLS,
+        title: "Show Audio-Only, Chapters, and Lyrics buttons",
+        detail: "Shows section-specific tool buttons in the toolbar.",
         kind: Kind::Toggle(true),
     },
     Setting {
@@ -805,6 +812,7 @@ impl AppDelegate {
             RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK | LOOP => self.apply_page_prefs(),
             AUDIO_ONLY => {
                 self.apply_page_prefs();
+                self.apply_toolbar_appearance();
                 self.update_mini_player();
             }
             MUSIC_MENU_BAR => self.update_music_status_item(),
@@ -814,6 +822,7 @@ impl AppDelegate {
             | TOOLBAR_HOME
             | TOOLBAR_NAVIGATION
             | TOOLBAR_VIDEO_ACTIONS
+            | TOOLBAR_TOOLS
             | TOOLBAR_QUEUE_COUNT => self.apply_toolbar_appearance(),
             REDUCE_MOTION => self.apply_reduced_motion(),
             GLOBAL_KEYS => self.update_global_shortcuts(),
@@ -829,8 +838,10 @@ impl AppDelegate {
                 flag(TOOLBAR_HOME),
                 flag(TOOLBAR_NAVIGATION),
                 flag(TOOLBAR_VIDEO_ACTIONS),
+                flag(TOOLBAR_TOOLS),
                 flag(TOOLBAR_QUEUE_COUNT),
             );
+            bar.set_audio_only(flag(AUDIO_ONLY));
         }
     }
 

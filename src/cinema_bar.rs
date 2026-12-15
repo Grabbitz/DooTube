@@ -78,6 +78,9 @@ pub struct CinemaBar {
     pub music: Retained<NSButton>,
     pub save: Retained<NSButton>,
     pub pip: Retained<NSButton>,
+    pub audio_only: Retained<NSButton>,
+    pub chapters: Retained<NSButton>,
+    pub lyrics: Retained<NSButton>,
     pub queue: Retained<NSButton>,
     pub account: Retained<NSButton>,
     pub search: Retained<NSSearchField>,
@@ -90,8 +93,14 @@ pub struct CinemaBar {
     nav: Retained<NSStackView>,
     save_pill: Retained<NSBox>,
     pip_pill: Retained<NSBox>,
+    audio_only_pill: Retained<NSBox>,
+    chapters_pill: Retained<NSBox>,
+    lyrics_pill: Retained<NSBox>,
     count: Retained<NSTextField>,
     show_count: Cell<bool>,
+    show_tools: Cell<bool>,
+    audio_only_on: Cell<bool>,
+    current_mode: Cell<Mode>,
     youtube_pill: Retained<NSBox>,
     music_pill: Retained<NSBox>,
     /// The highlight that slides behind the selected section.
@@ -215,6 +224,9 @@ impl CinemaBar {
 
         let save = icon_button(mtm, "bookmark", "Save video");
         let pip = icon_button(mtm, "pip.enter", "Picture in Picture");
+        let audio_only = icon_button(mtm, "waveform", "Audio-Only Mode");
+        let chapters = icon_button(mtm, "list.bullet.indent", "Chapters & Bookmarks");
+        let lyrics = icon_button(mtm, "quote.bubble", "Music Lyrics");
         let queue = icon_button(mtm, "list.bullet", "Up Next");
         let count = NSTextField::labelWithString(&ns("0"), mtm);
         count.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
@@ -229,6 +241,9 @@ impl CinemaBar {
         let home_pill = hover_pill(mtm, &home);
         let save_pill = hover_pill(mtm, &save);
         let pip_pill = hover_pill(mtm, &pip);
+        let audio_only_pill = hover_pill(mtm, &audio_only);
+        let chapters_pill = hover_pill(mtm, &chapters);
+        let lyrics_pill = hover_pill(mtm, &lyrics);
         let left = horizontal(mtm, 12.);
         left.addArrangedSubview(&home_pill);
         left.addArrangedSubview(&nav);
@@ -236,6 +251,9 @@ impl CinemaBar {
         let right = horizontal(mtm, 4.);
         right.addArrangedSubview(&save_pill);
         right.addArrangedSubview(&pip_pill);
+        right.addArrangedSubview(&audio_only_pill);
+        right.addArrangedSubview(&chapters_pill);
+        right.addArrangedSubview(&lyrics_pill);
         right.addArrangedSubview(&hover_pill(mtm, &queue));
         right.addArrangedSubview(&count);
         right.addArrangedSubview(&hover_pill(mtm, &account));
@@ -335,6 +353,9 @@ impl CinemaBar {
             music,
             save,
             pip,
+            audio_only,
+            chapters,
+            lyrics,
             queue,
             account,
             search,
@@ -346,8 +367,14 @@ impl CinemaBar {
             nav,
             save_pill,
             pip_pill,
+            audio_only_pill,
+            chapters_pill,
+            lyrics_pill,
             count,
             show_count: Cell::new(true),
+            show_tools: Cell::new(true),
+            audio_only_on: Cell::new(false),
+            current_mode: Cell::new(Mode::YouTube),
             youtube_pill,
             music_pill,
         };
@@ -360,6 +387,8 @@ impl CinemaBar {
 
     /// Selects a section and optionally slides the highlight into place.
     pub fn set_mode(&self, mode: Mode, animated: bool) {
+        self.current_mode.set(mode);
+        self.sync_tool_pills();
         let (active, inactive) = (ink_color(), NSColor::secondaryLabelColor());
         let youtube_on = matches!(mode, Mode::YouTube);
         let music_on = !youtube_on;
@@ -422,6 +451,27 @@ impl CinemaBar {
         for bar in &self.bars {
             bar.setFillColor(&accent_alpha(0.95));
         }
+        self.set_audio_only(self.audio_only_on.get());
+    }
+
+    pub fn set_audio_only(&self, active: bool) {
+        self.audio_only_on.set(active);
+        let color = if active {
+            accent_alpha(0.95)
+        } else {
+            icon_color()
+        };
+        self.audio_only.setContentTintColor(Some(&color));
+    }
+
+    fn sync_tool_pills(&self) {
+        let tools = self.show_tools.get();
+        let mode = self.current_mode.get();
+        self.audio_only_pill
+            .setHidden(!tools || mode != Mode::YouTube);
+        self.chapters_pill
+            .setHidden(!tools || mode != Mode::YouTube);
+        self.lyrics_pill.setHidden(!tools || mode != Mode::Music);
     }
 
     /// Shows the dancing bars beside Music while it plays.
@@ -496,11 +546,20 @@ impl CinemaBar {
         self.search_margins[1].setConstant(-margin);
     }
 
-    pub fn set_visible_controls(&self, home: bool, nav: bool, video: bool, count: bool) {
+    pub fn set_visible_controls(
+        &self,
+        home: bool,
+        nav: bool,
+        video: bool,
+        tools: bool,
+        count: bool,
+    ) {
         self.home_pill.setHidden(!home);
         self.nav.setHidden(!nav);
         self.save_pill.setHidden(!video);
         self.pip_pill.setHidden(!video);
+        self.show_tools.set(tools);
+        self.sync_tool_pills();
         self.show_count.set(count);
         self.count
             .setHidden(!count || self.count.stringValue().isEqualToString(&ns("0")));

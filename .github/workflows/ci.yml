@@ -9,3 +9,6 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: node --test tests/power/*.test.cjs
+      - run: ruby -c Casks/dootube.rb
+      - run: bash -n scripts/make-dmg.sh
+      - run: ./scripts/build-app.sh

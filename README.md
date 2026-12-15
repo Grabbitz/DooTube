@@ -14,8 +14,8 @@ Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTu
 - **Transcripts:** on a watch page, open the video's transcript. Search lines, jump to a timestamp, or copy text with or without timestamps. Optional summaries send the transcript only after confirmation. Set a model and a full OpenAI-compatible chat completions URL (HTTPS, or HTTP on loopback), use the one-click **Ollama (localhost:11434)** preset, and pick a prompt preset or write custom instructions; API keys stay in macOS Keychain.
 - **DeArrow:** opt in under **Settings → Connections** to replace clickbait titles and thumbnails using crowd-sourced DeArrow entries (4-character SHA-256 prefix lookups).
 - **Chapters, Bookmarks & Markdown export:** press **⌘B** to save a timestamp bookmark, open **View → Chapters & Bookmarks (⇧⌘B)** to jump between YouTube chapters and bookmarks or delete old bookmarks, and copy or export `.md` notes with `dootube://open?url=...&t=...s` deep links and matched transcript snippets.
-- **Audio-Only / Podcast Mode (`⌥⌘A`):** collapse the YouTube video stage into a compact audio bar and use the Mini Player to control and seek podcasts or talks even while the main window is hidden.
-- **Music Lyrics Drawer (`⌃⌘L`):** read and search the current YouTube Music song's official lyrics in a floating drawer, jump from the Mini Player, or search lyric lines in **⌘K**.
+- **Audio-Only / Podcast Mode (`⌥⌘A`):** collapse the YouTube video stage into a compact audio bar and use the Mini Player (with elapsed/duration time, −15s/+15s skips, and `1×–2×` speed toggle) to control podcasts or talks even while the main window is hidden.
+- **Music Lyrics Drawer (`⌃⌘L`):** read, copy, and search the current YouTube Music song's official lyrics (with synced-line highlighting when available) in a floating drawer, jump from the Mini Player, or search lyric lines in **⌘K**.
 - **Player:** use **Playback** for quality or SponsorBlock and **Tools** for default speed, **Shift + < / >** in 0.1× steps, wheel volume over the player, and Return YouTube Dislike estimates.
 
 ## Download

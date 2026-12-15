@@ -33,13 +33,38 @@
   let lyricsTracked = false;
   let lastLyricsKey = "";
   let lyricsTimer = null;
+  let lyricsObserver = null;
+  let lyricsSyncTimer = null;
 
   const extractLyrics = () => {
+    const timedNodes = Array.from(document.querySelectorAll(
+      "ytmusic-lyrics-renderer yt-formatted-string[data-start-time], ytmusic-lyrics-renderer .lyrics-line, ytmusic-timed-lyrics-renderer .line, .ytmusic-lyrics-renderer .description-line"
+    ));
+    if (timedNodes.length >= 2) {
+      const lines = [];
+      let activeLine = null;
+      for (const node of timedNodes) {
+        const line = (node.textContent || "").replace(/\s+/g, " ").trim();
+        if (!line) continue;
+        const isActive = node.classList.contains("active") ||
+          node.classList.contains("current") ||
+          node.hasAttribute("active") ||
+          node.getAttribute("aria-current") === "true" ||
+          node.getAttribute("data-active") === "true";
+        if (isActive) activeLine = lines.length;
+        lines.push(line);
+      }
+      if (lines.length) {
+        const shelf = document.querySelector("ytmusic-section-list-renderer ytmusic-description-shelf-renderer, ytmusic-lyrics-renderer");
+        const source = (shelf?.querySelector(".footer, .source")?.textContent || "").trim();
+        return { text: lines.join("\n"), source, synced: activeLine !== null, activeLine };
+      }
+    }
     const shelf = document.querySelector("ytmusic-section-list-renderer ytmusic-description-shelf-renderer, ytmusic-lyrics-renderer ytmusic-description-shelf-renderer");
     const desc = shelf?.querySelector(".non-expandable.description, yt-formatted-string.description, #description");
     const text = (desc?.textContent || "").trim();
     const source = (shelf?.querySelector(".footer, .source")?.textContent || "").trim();
-    return { text, source };
+    return { text, source, synced: false, activeLine: null };
   };
 
   const currentTrackInfo = () => {
@@ -65,7 +90,7 @@
 
   const postLyrics = (status) => {
     const info = currentTrackInfo();
-    const { text, source } = extractLyrics();
+    const { text, source, synced, activeLine } = extractLyrics();
     const resolvedStatus = text ? "ready" : status;
     const payload = {
       type: "lyrics",
@@ -75,12 +100,34 @@
       text,
       source,
       status: resolvedStatus,
+      synced,
+      activeLine,
     };
     const key = JSON.stringify(payload);
     if (key !== lastLyricsKey) {
       lastLyricsKey = key;
       post(payload);
     }
+  };
+
+  const watchLyricsContainer = () => {
+    if (lyricsObserver) return;
+    const target = document.querySelector("ytmusic-player-page");
+    if (!target) return;
+    lyricsObserver = new MutationObserver(() => {
+      if (!lyricsTracked || lyricsSyncTimer) return;
+      lyricsSyncTimer = setTimeout(() => {
+        lyricsSyncTimer = null;
+        const found = extractLyrics();
+        if (found.text) postLyrics("ready");
+      }, 250);
+    });
+    lyricsObserver.observe(target, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "active", "aria-current", "data-active"],
+      childList: true,
+    });
   };
 
   const findLyricsTab = () => {
@@ -92,6 +139,7 @@
 
   window.__dootubeRequestLyrics = (openTab) => {
     lyricsTracked = true;
+    watchLyricsContainer();
     clearTimeout(lyricsTimer);
     const { text } = extractLyrics();
     if (text) {

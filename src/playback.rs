@@ -104,6 +104,7 @@ impl AppDelegate {
         let next = !settings::flag(settings::AUDIO_ONLY);
         settings::set_flag(settings::AUDIO_ONLY, next);
         self.apply_page_prefs();
+        self.apply_toolbar_appearance();
         self.update_mini_player();
         if next
             && !self.mini_player_visible()

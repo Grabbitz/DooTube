@@ -1032,6 +1032,10 @@ define_class!(
         fn action_refresh_lyrics(&self, _sender: Option<&AnyObject>) {
             self.request_music_lyrics(true);
         }
+        #[unsafe(method(copyLyrics:))]
+        fn action_copy_lyrics(&self, _sender: Option<&AnyObject>) {
+            self.copy_lyrics();
+        }
         #[unsafe(method(openMusicLyrics:))]
         fn action_open_music_lyrics(&self, _sender: Option<&AnyObject>) {
             self.show_music_from_menu_bar();
@@ -1298,6 +1302,10 @@ define_class!(
         #[unsafe(method(miniPlayerOpenSource:))]
         fn action_mini_player_open_source(&self, _sender: Option<&AnyObject>) {
             self.mini_player_open_source();
+        }
+        #[unsafe(method(miniPlayerCycleSpeed:))]
+        fn action_mini_player_cycle_speed(&self, _sender: Option<&AnyObject>) {
+            self.mini_player_cycle_speed();
         }
         #[unsafe(method(setQuality:))]
         fn action_set_quality(&self, sender: &NSMenuItem) {

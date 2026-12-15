@@ -14,7 +14,7 @@ use objc2_app_kit::{
 use objc2_quartz_core::kCAGravityResizeAspectFill;
 
 const WIDTH: f64 = 360.;
-const HEIGHT: f64 = 104.;
+const HEIGHT: f64 = 116.;
 const ART: f64 = 64.;
 /// Gap kept between the Mini Player and the screen's edges when it settles in a corner.
 const MARGIN: f64 = 16.;
@@ -84,8 +84,10 @@ pub(crate) struct MiniPlayer {
     previous: Retained<NSButton>,
     play_pause: Retained<NSButton>,
     next: Retained<NSButton>,
+    speed: Retained<NSButton>,
     lyrics: Retained<NSButton>,
     close: Retained<NSButton>,
+    time: Retained<NSTextField>,
     slider: Retained<NSSlider>,
     /// The artwork image last drawn, so play/pause updates don't redraw it.
     artwork_token: Cell<usize>,
@@ -246,6 +248,24 @@ impl AppDelegate {
             let previous = glyph_button(mtm, "backward.fill", "Previous", 16.);
             let play_pause = glyph_button(mtm, "play.fill", "Play", 24.);
             let next = glyph_button(mtm, "forward.fill", "Next", 16.);
+            let speed = NSButton::new(mtm);
+            speed.setBordered(false);
+            speed.setTitle(ns_string!("1×"));
+            speed.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+                12.,
+                unsafe { objc2_app_kit::NSFontWeightSemibold },
+            )));
+            speed.setContentTintColor(Some(&NSColor::whiteColor()));
+            speed.setToolTip(Some(ns_string!("Cycle playback speed")));
+            speed.setTranslatesAutoresizingMaskIntoConstraints(false);
+            unsafe {
+                speed.setTarget(Some(self));
+                speed.setAction(Some(sel!(miniPlayerCycleSpeed:)));
+            }
+            ui::activate(&[
+                speed.widthAnchor().constraintGreaterThanOrEqualToConstant(36.),
+                speed.heightAnchor().constraintEqualToConstant(28.),
+            ]);
             let lyrics = glyph_button(mtm, "quote.bubble", "Music Lyrics", 14.);
             let controls = NSStackView::new(mtm);
             controls.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -263,6 +283,7 @@ impl AppDelegate {
                 }
                 controls.addArrangedSubview(button);
             }
+            controls.addArrangedSubview(&speed);
             controls.setAlphaValue(0.);
 
             let close = glyph_button(mtm, "xmark.circle.fill", "Close Mini Player", 13.);
@@ -272,6 +293,15 @@ impl AppDelegate {
                 close.setAction(Some(sel!(toggleMiniPlayer:)));
             }
             close.setAlphaValue(0.);
+
+            let time = NSTextField::labelWithString(ns_string!(""), mtm);
+            time.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+                10.5,
+                unsafe { objc2_app_kit::NSFontWeightMedium },
+            )));
+            time.setTextColor(Some(&NSColor::colorWithWhite_alpha(1., 0.65)));
+            time.setAlignment(objc2_app_kit::NSTextAlignment::Right);
+            time.setTranslatesAutoresizingMaskIntoConstraints(false);
 
             let slider = NSSlider::new(mtm);
             slider.setMinValue(0.);
@@ -286,7 +316,7 @@ impl AppDelegate {
                 slider.setAction(Some(sel!(miniPlayerSeek:)));
             }
 
-            for view in [&art as &NSView, &info, &controls, &slider, &close] {
+            for view in [&art as &NSView, &info, &controls, &time, &slider, &close] {
                 host.addSubview(view);
             }
             ui::activate(&[
@@ -314,6 +344,10 @@ impl AppDelegate {
                 close
                     .trailingAnchor()
                     .constraintEqualToAnchor_constant(&host.trailingAnchor(), -2.),
+                time.trailingAnchor()
+                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -14.),
+                time.bottomAnchor()
+                    .constraintEqualToAnchor_constant(&slider.topAnchor(), -2.),
                 slider
                     .leadingAnchor()
                     .constraintEqualToAnchor_constant(&host.leadingAnchor(), 14.),
@@ -343,8 +377,10 @@ impl AppDelegate {
                 previous,
                 play_pause,
                 next,
+                speed,
                 lyrics,
                 close,
+                time,
                 slider,
                 artwork_token: Cell::new(usize::MAX),
             }
@@ -412,13 +448,49 @@ impl AppDelegate {
     pub(crate) fn mini_player_control(&self, action: &str) {
         match self.mini_source() {
             MiniSource::YouTube => {
+                let mapped = match action {
+                    "previous" => "rewind15",
+                    "next" => "forward15",
+                    other => other,
+                };
                 if let Some(pane) = self.pane(Mode::YouTube) {
-                    run_js(&pane.web, &web::youtube_control_script(action));
+                    run_js(&pane.web, &web::youtube_control_script(mapped));
                 }
             }
             MiniSource::Music => self.music_control(action),
             MiniSource::ResumeMusic => self.continue_listening(),
             MiniSource::Empty => {}
+        }
+    }
+
+    pub(crate) fn mini_player_cycle_speed(&self) {
+        if self.mini_source() != MiniSource::YouTube {
+            return;
+        }
+        let Some(pane) = self.pane(Mode::YouTube) else {
+            return;
+        };
+        let this = self.retain();
+        let block = RcBlock::new(move |result: *mut AnyObject, _error: *mut NSError| {
+            let rate = unsafe { result.as_ref() }
+                .and_then(|v| v.downcast_ref::<NSNumber>())
+                .map_or(0., |n| n.doubleValue());
+            if rate > 0. {
+                if power_prefs::speed_enabled()
+                    && let Some(youtube) = this.pane(Mode::YouTube)
+                    && power_prefs::set_number("speed", serde_json::json!(rate)).is_ok()
+                {
+                    power::update(&youtube.web, this.mtm());
+                    this.refresh_settings();
+                }
+                this.show_notice(&format!("Speed {rate}×"));
+            }
+        });
+        unsafe {
+            pane.web.evaluateJavaScript_completionHandler(
+                &ns(&web::youtube_control_script("speed")),
+                Some(&block),
+            );
         }
     }
 
@@ -515,7 +587,35 @@ impl AppDelegate {
         mini.previous.setHidden(resuming);
         mini.next.setHidden(resuming);
         mini.lyrics.setHidden(source != MiniSource::Music);
+        mini.speed.setHidden(source != MiniSource::YouTube);
+        mini.time.setHidden(resuming);
         mini.slider.setHidden(resuming);
+        if source == MiniSource::YouTube {
+            let pb = ivars.youtube_playback.borrow();
+            let rate = if pb.rate > 0. { pb.rate } else { 1. };
+            let rate_label = if (rate.fract()).abs() < 1e-6 {
+                format!("{rate:.0}×")
+            } else {
+                format!("{rate}×")
+            };
+            mini.speed.setTitle(&ns(&rate_label));
+            mini.previous
+                .setImage(ui::symbol("gobackward.15", "Back 15 seconds").as_deref());
+            mini.previous
+                .setToolTip(Some(ns_string!("Back 15 seconds")));
+            mini.next
+                .setImage(ui::symbol("goforward.15", "Forward 15 seconds").as_deref());
+            mini.next.setToolTip(Some(ns_string!("Forward 15 seconds")));
+            mini.time
+                .setStringValue(&ns(&format_time_pair(pb.position, pb.duration)));
+        } else {
+            mini.previous
+                .setImage(ui::symbol("backward.fill", "Previous").as_deref());
+            mini.previous.setToolTip(Some(ns_string!("Previous")));
+            mini.next
+                .setImage(ui::symbol("forward.fill", "Next").as_deref());
+            mini.next.setToolTip(Some(ns_string!("Next")));
+        }
         let tip = match source {
             MiniSource::YouTube => ns_string!("Show YouTube"),
             MiniSource::Music => ns_string!("Show YouTube Music"),
@@ -610,6 +710,10 @@ impl AppDelegate {
         if duration.is_finite() && duration > 0. {
             mini.slider
                 .setDoubleValue((position / duration).clamp(0., 1.));
+            mini.time
+                .setStringValue(&ns(&format_time_pair(position, duration)));
+        } else {
+            mini.time.setStringValue(ns_string!(""));
         }
     }
 
@@ -704,5 +808,30 @@ impl AppDelegate {
         if ivars.app_hidden.get() || ivars.window_minimized.get() || ivars.window_closed.get() {
             self.pause_media(false);
         }
+    }
+}
+
+pub(crate) fn format_time_pair(position: f64, duration: f64) -> String {
+    if !position.is_finite() || !duration.is_finite() || duration <= 0. {
+        return String::new();
+    }
+    let pos = position.max(0.).floor() as u64;
+    let dur = duration.max(0.).floor() as u64;
+    format!(
+        "{} / {}",
+        bookmarks::format_clock(pos),
+        bookmarks::format_clock(dur)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_mini_player_elapsed_and_duration() {
+        assert_eq!(format_time_pair(75.8, 3661.2), "1:15 / 1:01:01");
+        assert_eq!(format_time_pair(0.0, 0.0), "");
+        assert_eq!(format_time_pair(f64::NAN, 120.0), "");
     }
 }

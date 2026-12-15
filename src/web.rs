@@ -285,6 +285,10 @@ pub struct LyricsReport {
     pub source: String,
     #[serde(default)]
     pub status: String,
+    #[serde(default)]
+    pub synced: bool,
+    #[serde(default, rename = "activeLine")]
+    pub active_line: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -301,6 +305,8 @@ pub struct YouTubePlayback {
     pub position: f64,
     #[serde(default)]
     pub duration: f64,
+    #[serde(default)]
+    pub rate: f64,
 }
 
 impl YouTubePlayback {
@@ -743,7 +749,7 @@ pub fn page_script(prefs: PagePrefs) -> String {
       if (!id || !main) {{
         if (lastYtKey !== "") {{
           lastYtKey = "";
-          post({{ type: "youtubenowplaying", videoId: "", title: "", channel: "", playing: false, position: 0, duration: 0 }});
+          post({{ type: "youtubenowplaying", videoId: "", title: "", channel: "", playing: false, position: 0, duration: 0, rate: 1 }});
         }}
         return;
       }}
@@ -756,19 +762,33 @@ pub fn page_script(prefs: PagePrefs) -> String {
       const playing = !video.paused && !video.ended;
       const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      const key = `${{id}}|${{title}}|${{channel}}|${{playing}}|${{Math.floor(position)}}|${{Math.floor(duration)}}`;
+      const rate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+      const key = `${{id}}|${{title}}|${{channel}}|${{playing}}|${{Math.floor(position)}}|${{Math.floor(duration)}}|${{rate}}`;
       if (!force && key === lastYtKey) return;
       lastYtKey = key;
-      post({{ type: "youtubenowplaying", videoId: id, title, channel, playing, position, duration }});
+      post({{ type: "youtubenowplaying", videoId: id, title, channel, playing, position, duration, rate }});
     }};
     window.__dootubeYouTubeControl = (action) => {{
       const main = mainVideo();
-      if (!main) return false;
+      if (!main) return 0;
       if (action === "playpause") main.video.paused ? main.video.play() : main.video.pause();
       else if (action === "next") document.querySelector(".ytp-next-button")?.click();
-      else if (action === "previous") main.video.currentTime = Math.max(0, main.video.currentTime - 15);
+      else if (action === "previous" || action === "rewind15") main.video.currentTime = Math.max(0, main.video.currentTime - 15);
+      else if (action === "forward15") {{
+        const max = Number.isFinite(main.video.duration) ? main.video.duration : main.video.currentTime + 15;
+        main.video.currentTime = Math.min(max, main.video.currentTime + 15);
+      }} else if (action === "speed") {{
+        const steps = [1, 1.25, 1.5, 2];
+        const cur = Number.isFinite(main.video.playbackRate) ? main.video.playbackRate : 1;
+        const next = steps.find(s => s > cur + 0.01) ?? 1;
+        main.video.playbackRate = next;
+        if (next === 1) localStorage.removeItem("dootubeRate");
+        else localStorage.setItem("dootubeRate", next);
+        reportYouTube(true);
+        return next;
+      }}
       reportYouTube(true);
-      return true;
+      return main.video.playbackRate || 1;
     }};
     window.__dootubeYouTubeSeek = (fraction) => {{
       const main = mainVideo();
