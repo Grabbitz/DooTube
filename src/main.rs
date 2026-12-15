@@ -36,8 +36,7 @@ mod window;
 use block2::RcBlock;
 use core::{
     AppState, DEFAULT_LIST, Navigation, clean_page_title, is_google_sign_in_url, is_music_url,
-    is_newer_version, is_supported_youtube_url, load_state, parse_input, resume_point, save_state,
-    video_id,
+    is_supported_youtube_url, load_state, parse_input, resume_point, save_state, video_id,
 };
 use dispatch2::DispatchQueue;
 use objc2::{
@@ -232,8 +231,7 @@ struct AppIvars {
     /// The Music track the end-of-track timer waits out.
     sleep_track: RefCell<Option<String>>,
     mini_player: OnceCell<mini_player::MiniPlayer>,
-    /// A newer release's version, once GitHub reported one.
-    update_available: RefCell<Option<String>>,
+    updater: OnceCell<Retained<AnyObject>>,
     /// The image the chrome's accent comes from, and accents found so far by image URL
     /// (`None` for a gray image).
     accent_source: RefCell<Option<String>>,
@@ -464,7 +462,7 @@ define_class!(
             self.update_music_status_item();
             let app = NSApplication::sharedApplication(self.mtm());
             let _: () = unsafe { msg_send![&app, setServicesProvider: self] };
-            self.check_for_updates_on_launch();
+            self.start_updater();
         }
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
@@ -1328,7 +1326,7 @@ define_class!(
         }
         #[unsafe(method(checkForUpdates:))]
         fn action_check_for_updates(&self, _sender: Option<&AnyObject>) {
-            self.check_for_updates(true);
+            self.check_for_updates();
         }
         #[unsafe(method(switchList:))]
         fn action_switch_list(&self, sender: Option<&AnyObject>) {
@@ -1430,7 +1428,7 @@ impl AppDelegate {
             sleep_choice: Cell::new(0),
             sleep_track: RefCell::new(None),
             mini_player: OnceCell::new(),
-            update_available: RefCell::new(None),
+            updater: OnceCell::new(),
             accent_source: RefCell::new(None),
             accents: RefCell::new(HashMap::new()),
             drop_row: Cell::new(-1),

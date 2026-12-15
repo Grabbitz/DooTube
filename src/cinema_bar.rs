@@ -519,7 +519,11 @@ impl CinemaBar {
 
     pub fn set_saved(&self, saved: Option<bool>) {
         let (name, tip, color) = match saved {
-            Some(true) => ("checkmark.circle.fill", "Saved in Up Next", highlight_color()),
+            Some(true) => (
+                "checkmark.circle.fill",
+                "Saved in Up Next",
+                highlight_color(),
+            ),
             Some(false) => ("plus.circle", "Save video", icon_color()),
             None => ("plus.circle", "Save unavailable", icon_color()),
         };

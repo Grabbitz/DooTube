@@ -5,7 +5,8 @@ use super::*;
 use objc2_app_kit::{
     NSAccessibility, NSColorSpace, NSColorWell, NSColorWellStyle, NSGridCellPlacement,
     NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField, NSTabViewController,
-    NSTabViewControllerTabStyle, NSTabViewItem, NSUserInterfaceItemIdentification, NSViewController,
+    NSTabViewControllerTabStyle, NSTabViewItem, NSUserInterfaceItemIdentification,
+    NSViewController,
 };
 use objc2_foundation::NSUserDefaults;
 
@@ -157,7 +158,7 @@ const GENERAL: &[Setting] = &[
     Setting {
         key: CHECK_UPDATES,
         title: "Check for updates automatically",
-        detail: "Once a day DooTube asks GitHub for the latest release.",
+        detail: "Check daily while DooTube is running. You choose when to install.",
         kind: Kind::Toggle(true),
     },
 ];
@@ -560,7 +561,9 @@ impl AppDelegate {
         // The native picker can change the color while the HEX field still owns the editor.
         // Only an explicit color change should replace an in-progress edit.
         for (key, control) in self.ivars().settings_controls.borrow().iter() {
-            if *key == CUSTOM_ACCENT && let Some(field) = control.downcast_ref::<NSTextField>() {
+            if *key == CUSTOM_ACCENT
+                && let Some(field) = control.downcast_ref::<NSTextField>()
+            {
                 field.setStringValue(&ns(hex));
                 break;
             }
@@ -976,6 +979,7 @@ impl AppDelegate {
                 self.apply_toolbar_appearance();
                 self.update_mini_player();
             }
+            CHECK_UPDATES => self.sync_update_checks(),
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
             ACCENT | CUSTOM_ACCENT => self.update_accent(),
@@ -1036,7 +1040,15 @@ mod tests {
             assert_eq!(hex_color(parse_hex(hex).unwrap()), hex);
         }
         assert_eq!(hex_color(parse_hex("  f78ca2 ").unwrap()), "#F78CA2");
-        for bad in ["", "#abc", "+12345", "#AABBCCDD", "##FFFF00", "#AAสี", "#12gg45"] {
+        for bad in [
+            "",
+            "#abc",
+            "+12345",
+            "#AABBCCDD",
+            "##FFFF00",
+            "#AAสี",
+            "#12gg45",
+        ] {
             assert!(parse_hex(bad).is_none());
         }
         let light = parse_hex("#38C7FF").unwrap();

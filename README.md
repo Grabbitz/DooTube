@@ -4,6 +4,10 @@
 
 A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the official websites. No Electron, no custom player.
 
+## In-app updates (0.10.2 and later)
+
+**Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
+
 ## What's new in [0.10.1](../../releases/tag/v0.10.1)
 
 - **New app icon:** the monochrome ribbon uses a solid mark at small sizes and a glass finish at larger sizes.
@@ -67,7 +71,6 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Theme color** (Settings → Appearance): pick a color or enter a six-digit HEX code and press Return. Choose Custom to reuse it after switching to a preset or Ambient. Ambient follows the current video or track, falling back to Crystal Cyan (`#38C7FF`).
 - **Settings** (⌘,): start section, accent color (including Crystal Cyan and Cobalt), Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide Back/Forward, video actions, tool buttons (Audio-Only, Chapters, Lyrics), and the Up Next count.
 - **More playback tools** (Settings → Playback): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
-- **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
 - **Video full screen**: press F and the video zooms out to fill the screen. Press F or Esc to zoom back.
 - **Picture in Picture** (⌃⌘P). Keeps playing while the app is hidden.
@@ -97,13 +100,15 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 
 ## Build from source
 
-Requires Rust and Xcode Command Line Tools.
+Requires Rust and Xcode Command Line Tools. The first build downloads and verifies the pinned Sparkle framework.
 
 ```sh
 ./scripts/run.sh                        # debug build and launch
 ./scripts/install.sh --open             # optimized build into /Applications
 ./scripts/make-dmg.sh [--update-cask]   # target/DooTube.dmg (and Casks/dootube.rb sha256)
 ```
+
+For releases, `./scripts/make-dmg.sh --update-cask` uses the **com.dootube.app** Sparkle signing key in the maintainer's Keychain. Add the version's notes to `CHANGELOG.md` first. Publish `target/appcast.xml`, `target/DooTube.dmg` and `target/DooTube.dmg.sha256` together on the corresponding GitHub release. Keep a secure backup of the signing key outside the repository.
 
 ## More
 

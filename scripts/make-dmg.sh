@@ -20,6 +20,20 @@ ln -s /Applications "$STAGING/Applications"
 rm -f "$DMG"
 /usr/bin/hdiutil create -volname DooTube -srcfolder "$STAGING" -fs HFS+ -format UDZO -ov "$DMG"
 /usr/bin/hdiutil verify "$DMG"
+if (( UPDATE_CASK )); then
+    SPARKLE="$("$ROOT/scripts/sparkle.sh")"
+    FEED="$STAGING/feed"
+    mkdir "$FEED"
+    ln "$DMG" "$FEED/DooTube.dmg" || cp "$DMG" "$FEED/DooTube.dmg"
+    VERSION="$(plutil -extract CFBundleVersion raw "$ROOT/target/release/DooTube.app/Contents/Info.plist")"
+    awk -v version="$VERSION" '$1=="##" { if (found) exit; found=($2==version); next } found && NF {print}' \
+        "$ROOT/CHANGELOG.md" > "$FEED/DooTube.txt"
+    test -s "$FEED/DooTube.txt"
+    "$SPARKLE/bin/generate_appcast" --account com.dootube.app --embed-release-notes \
+        --download-url-prefix "https://github.com/Grabbitz/DooTube/releases/download/v$VERSION/" "$FEED"
+    "$SPARKLE/bin/sign_update" --account com.dootube.app --verify "$FEED/appcast.xml"
+    mv "$FEED/appcast.xml" "$ROOT/target/appcast.xml"
+fi
 (cd "$(dirname "$DMG")" && shasum -a 256 DooTube.dmg > DooTube.dmg.sha256)
 SHA="$(cut -d' ' -f1 "$DMG.sha256")"
 VERSION="$(cargo metadata --locked --no-deps --format-version 1 \

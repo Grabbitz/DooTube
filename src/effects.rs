@@ -86,7 +86,11 @@ impl AppDelegate {
             if self.lyrics_visible() {
                 self.refresh_lyrics_panel();
             }
-            if ivars.queue_panel.get().is_some_and(|panel| !panel.isHidden()) {
+            if ivars
+                .queue_panel
+                .get()
+                .is_some_and(|panel| !panel.isHidden())
+            {
                 self.reload_sidebar();
             }
         }

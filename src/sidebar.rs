@@ -325,8 +325,10 @@ impl AppDelegate {
             }
             saved.is_some()
         } else if action == sel!(checkForUpdates:) {
-            item.setTitle(&ns(&self.update_menu_title()));
-            true
+            self.ivars().updater.get().is_none_or(|controller| unsafe {
+                let updater: Retained<AnyObject> = msg_send![controller, updater];
+                msg_send![&updater, canCheckForUpdates]
+            })
         } else if action == sel!(switchList:) {
             let open = self.with_state(|state| state.list_title().to_owned());
             check(open.is_some() && open == self.list_for_item(item))

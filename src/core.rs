@@ -704,18 +704,6 @@ pub fn dootube_link_input(link: &str) -> Option<String> {
     Some(rest.to_owned())
 }
 
-/// Whether release tag `latest` (such as `v0.6.0`) is newer than version `current`.
-pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |text: &str| -> Option<Vec<u64>> {
-        text.trim()
-            .trim_start_matches('v')
-            .split('.')
-            .map(|part| part.parse().ok())
-            .collect()
-    };
-    matches!((parse(latest), parse(current)), (Some(latest), Some(current)) if latest > current)
-}
-
 /// YouTube's search suggestions for `query` (the public suggest service, as YouTube's own box uses).
 pub fn suggestions_url(query: &str) -> Url {
     Url::parse_with_params(
@@ -902,14 +890,6 @@ mod tests {
         assert_eq!(dootube_link_input("https://youtu.be/abc"), None);
         // Whatever it names still goes through the YouTube-only input checks.
         assert!(parse_input(&dootube_link_input("dootube://file:///etc/passwd").unwrap()).is_err());
-    }
-    #[test]
-    fn release_tags_compare_by_number() {
-        assert!(is_newer_version("v0.6.0", "0.5.0"));
-        assert!(is_newer_version("v0.10.0", "0.9.3"));
-        assert!(!is_newer_version("v0.5.0", "0.5.0"));
-        assert!(!is_newer_version("v0.4.9", "0.5.0"));
-        assert!(!is_newer_version("nightly", "0.5.0"));
     }
     #[test]
     fn parses_suggest_replies() {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.10.2 — 2026-12-15
+
+- Check for updates, read release notes, install and relaunch directly from DooTube with Sparkle. Daily checks are optional.
+- If you use 0.10.1 or earlier, install this release manually once to enable future in-app updates.
+
 ## 0.10.1 — 2026-12-15
 
 - Choose a custom accent in Settings → Appearance with the macOS color picker or a HEX code. Your color is saved on this Mac and included in settings backups. Dark colors are lightened for readability without changing the saved swatch.

@@ -26,6 +26,20 @@
     <string>public.app-category.entertainment</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/Grabbitz/DooTube/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>0INv/taqSfeTXJn0f1gpecb/yPQxDJv6SInjr3nS7LA=</string>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>

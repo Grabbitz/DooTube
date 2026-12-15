@@ -69,7 +69,7 @@ Besides the YouTube, YouTube Music, and Google sign-in pages, DooTube itself con
 
 - `i.ytimg.com` and Google image hosts, for Up Next thumbnails, artwork, account photos, and the ambient accent color, which is computed on the Mac from those images.
 - `suggestqueries.google.com`, with the text typed in the search field, for suggestions.
-- `api.github.com`, once a day at most (Settings → General → Check for updates automatically) and from DooTube → Check for Updates…, asking only for the latest release of this repository.
+- GitHub Releases hosts the signed Sparkle feed and DMG. Settings → General controls daily checks. DooTube → Check for Updates… checks manually. Sparkle verifies the signed feed and the download before extraction, then installs and relaunches with user confirmation.
 - `sponsor.ajay.app`, only with Settings → Playback → Skip sponsor segments on: for each video that starts playing, the first four hex digits of the SHA-256 of its ID. The service replies with segments for every video sharing that prefix, and the app picks the one being watched, so the service does not learn which video it is.
 
 - With Return YouTube Dislike enabled: `returnyoutubedislikeapi.com` receives the current video ID to return an estimate.
