@@ -24,7 +24,7 @@ Get **DooTube.dmg** from the [latest release](../../releases/latest) and drag it
 
 ```sh
 brew tap Grabbitz/dootube https://github.com/Grabbitz/DooTube
-brew install --cask --no-quarantine dootube
+brew install --cask dootube
 ```
 
 Requires an Apple silicon Mac with macOS 14.2 or later.

@@ -20,8 +20,8 @@ cask "dootube" do
   ]
 
   caveats <<~EOS
-    DooTube is ad-hoc signed and not notarized, so macOS Gatekeeper blocks the first launch
-    unless installed with `--no-quarantine` or cleared manually:
+    DooTube is ad-hoc signed and not notarized, so macOS Gatekeeper blocks the first launch.
+    Open System Settings → Privacy & Security and click Open Anyway, or run:
       xattr -dr com.apple.quarantine /Applications/DooTube.app
   EOS
 end
