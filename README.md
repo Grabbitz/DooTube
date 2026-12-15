@@ -4,6 +4,16 @@
 
 A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the official websites. No Electron, no custom player.
 
+## YouTube tools in the Mac app
+
+Press **⌘,** to open Settings. These controls apply to the YouTube pane; YouTube Music keeps its own interface. **File → Export Tool Settings… / Import Tool Settings…** transfers preferences and subscription folders as JSON, without credentials.
+
+- **Feed:** hide Shorts (including the guide entry), hide watched videos at a chosen percentage, or hide Home, recommendations, comments and end screens independently. Clean search filters discovery shelves; **Newest videos** uses YouTube’s upload-date sort.
+- **Subscriptions:** enable folders to create groups on Subscriptions or the channel list. Assign channels and select a folder to filter the feed. Grouping is local; it does not change your subscriptions.
+- **Playlists:** search or select loaded rows without connecting another account. To move, remove or reorder videos in an editable playlist, enable YouTube Data API v3 for a Google OAuth **Desktop app** client, enter its ID and secret in **Connections**, then choose **Connect Google** on the playlist. Consent opens in the system browser. Confirm the source and destination before moving; originals are removed only after all copies succeed. Google quota and playlist restrictions still apply.
+- **Transcripts:** on a watch page, open the video's transcript. Search lines, jump to a timestamp, or copy text with or without timestamps. Optional summaries send the transcript only after confirmation. Set a model and a full OpenAI-compatible chat completions URL (HTTPS, or HTTP on loopback); API keys stay in macOS Keychain.
+- **Player:** use **Playback** for quality or SponsorBlock and **Tools** for default speed, **Shift + < / >** in 0.1× steps, wheel volume over the player, and Return YouTube Dislike estimates.
+
 ## Download
 
 Get **DooTube.dmg** from the [latest release](../../releases/latest) and drag it to Applications. Requires an Apple silicon Mac with macOS 14.2 or later.
@@ -39,19 +49,19 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Command palette** (⌘K): find commands, Music Pins, saved videos, and lists.
 - **Ambient accent**: toolbar highlights take their color from what you're watching or listening to.
 - **Settings** (⌘,): start section, accent color, Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide the Home logo, Back/Forward, video actions, and the Up Next count.
-- **Beta** (Settings → Beta): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
+- **More playback tools** (Settings → Playback): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Update check**: DooTube asks GitHub for a newer release once a day; DooTube → Check for Updates… checks now.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.
 - **Video full screen**: press F and the video zooms out to fill the screen. Press F or Esc to zoom back.
 - **Picture in Picture** (⌃⌘P). Keeps playing while the app is hidden.
 - **Playback speed up to 4×** (⌥⌘. / ⌥⌘,), kept for the next video. ⌥⌘0 returns to normal.
-- **No Shorts shelves** in Home, Subscriptions, or search. The guide's Shorts entry still opens them.
 - **Dock badge** shows how many videos are in Up Next.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘L | Search |
 | ⌘K | Command palette |
+| ⌘B | Bookmark the current YouTube timestamp. Name it, then search that name in ⌘K to reopen the video at the saved second. |
 | ⌘, | Settings |
 | ⌘[ / ⌘] | Back / Forward |
 | ⇧⌘H | Home |

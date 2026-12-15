@@ -1,4 +1,4 @@
-//! ⌘K: one box for commands, Music Pins, and saved videos and lists.
+//! ⌘K: one box for commands, Music Pins, bookmarks, and saved videos and lists.
 
 use super::*;
 use objc2_app_kit::{NSFontWeightMedium, NSStackViewGravity};
@@ -145,7 +145,9 @@ impl AppDelegate {
         field.setFont(Some(&NSFont::systemFontOfSize_weight(19., unsafe {
             NSFontWeightMedium
         })));
-        field.setPlaceholderString(Some(ns_string!("Search commands, pins, and saved videos")));
+        field.setPlaceholderString(Some(ns_string!(
+            "Search commands, pins, bookmarks, and videos"
+        )));
         field.setTranslatesAutoresizingMaskIntoConstraints(false);
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
         let rule = NSBox::new(mtm);
@@ -279,6 +281,32 @@ impl AppDelegate {
                 }
             }
         }
+        for bookmark in crate::bookmarks::all().into_iter().rev() {
+            let seconds = Url::parse(&bookmark.url)
+                .ok()
+                .and_then(|url| {
+                    url.query_pairs()
+                        .find(|(key, _)| key == "t")
+                        .and_then(|(_, value)| value.trim_end_matches('s').parse::<u64>().ok())
+                })
+                .unwrap_or(0);
+            let time = if seconds >= 3600 {
+                format!(
+                    "{}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                )
+            } else {
+                format!("{}:{:02}", seconds / 60, seconds % 60)
+            };
+            entries.push(Entry {
+                title: bookmark.name,
+                detail: format!("Bookmark · {time}"),
+                symbol: "bookmark.fill",
+                action: Action::Open(bookmark.url),
+            });
+        }
         self.with_state(|state| {
             let open = state.list_title().to_owned();
             let lists = std::iter::once((open.clone(), &state.up_next)).chain(
@@ -352,7 +380,7 @@ impl AppDelegate {
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
-                // Nothing typed yet: pins, saved videos, then the menus in their own order.
+                // Nothing typed yet: pins, bookmarks, saved videos, then menus.
                 if query.trim().is_empty() {
                     return Some((0, index));
                 }

@@ -37,6 +37,7 @@ pub(crate) fn page_prefs() -> web::PagePrefs {
         hide_shorts: settings::flag(settings::HIDE_SHORTS),
         sponsorblock: settings::flag(settings::SPONSORBLOCK),
         ab_loop: settings::flag(settings::LOOP),
+        default_speed: power_prefs::speed_enabled(),
     }
 }
 
@@ -52,6 +53,7 @@ pub(crate) fn install_page_scripts(controller: &WKUserContentController, mtm: Ma
             true,
         );
         controller.addUserScript(&script);
+        power::install(controller, mtm);
         // All frames: parts of Google's sign-in render in iframes.
         let passkeys = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
             WKUserScript::alloc(mtm),
@@ -71,6 +73,7 @@ impl AppDelegate {
         };
         let controller = unsafe { pane.web.configuration().userContentController() };
         install_page_scripts(&controller, self.mtm());
+        power::update(&pane.web, self.mtm());
         self.refresh_settings();
         for mode in Mode::ALL {
             if let Some(pane) = self.pane(mode) {

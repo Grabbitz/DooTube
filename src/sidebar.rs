@@ -367,6 +367,12 @@ impl AppDelegate {
             !editing && !self.ivars().track.borrow().title.is_empty()
         } else if action == sel!(saveCurrentVideo:) {
             self.save_state_for_current() == Some(false)
+        } else if action == sel!(bookmarkTimestamp:) {
+            mode == Mode::YouTube
+                && web
+                    .and_then(|w| unsafe { w.URL() })
+                    .and_then(|u| u.path())
+                    .is_some_and(|p| p.to_string() == "/watch")
         } else if action == sel!(toggleMusicPin:) {
             self.validate_music_pin(item)
         } else if action == sel!(openSaved:) || action == sel!(removeSaved:) {

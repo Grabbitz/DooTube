@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+## 0.9.0 — 2026-12-15
+
+- **Timestamp bookmarks:** press ⌘B on a YouTube video, name the moment, and find it again with ⌘K. Bookmarks stay on this Mac.
+
+- **YouTube tools in the app:** Feed, Tools and Connections in Settings add watched filtering, separate focus controls, clean search, transcript search/copy and optional summaries, subscription folders, bulk playlist tools, fine speed control, wheel volume and dislike estimates. File can import or export preferences and folders without credentials.
+
+- **Continue Listening now plays the track it restores.** It reopened the last YouTube Music track but left it paused; the restored page now presses play once it finishes loading.
+- **SponsorBlock, A–B loop, Capture Frame, and any-app shortcuts graduated from Beta.** They moved from the Beta settings pane to Playback, and the loop/capture commands sit directly in the Controls menu. Each is still off until turned on.
+
 ## 0.8.0 — 2026-12-02
 
 - A new two-tone Play icon and a quieter toolbar give search more room, including in narrow windows.

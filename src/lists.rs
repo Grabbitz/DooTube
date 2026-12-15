@@ -25,7 +25,7 @@ pub(crate) fn ask_name(
     (alert.runModal() == NSAlertFirstButtonReturn).then(|| field.stringValue().to_string())
 }
 
-fn confirm(mtm: MainThreadMarker, message: &str, detail: &str, button: &str) -> bool {
+pub(crate) fn confirm(mtm: MainThreadMarker, message: &str, detail: &str, button: &str) -> bool {
     let alert = NSAlert::new(mtm);
     alert.setAlertStyle(NSAlertStyle::Warning);
     alert.setMessageText(&ns(message));

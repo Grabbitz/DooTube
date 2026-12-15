@@ -1,7 +1,7 @@
 /*
  * DooTube's native bar replaces YouTube's website masthead (search, account, logo).
  * YouTube's own guide (Home, Shorts, Subscriptions, You) stays, as on youtube.com.
- * Shorts shelves are hidden from feeds and search; the guide's Shorts entry still opens them.
+ * Hide Shorts also filters the guide when enabled.
  * The official player, its controls, branding, ads, captions, and page content are untouched.
  */
 #masthead-container {
@@ -45,7 +45,7 @@ tp-yt-app-drawer#guide #header {
 
 /* View → Focus Mode: watch pages without comments, suggested videos, or end-screen cards. */
 :root[data-dootube-focus] ytd-watch-flexy #comments,
-:root[data-dootube-focus] ytd-watch-flexy #secondary,
+:root[data-dootube-focus] ytd-watch-next-secondary-results-renderer,
 :root[data-dootube-focus] ytd-watch-flexy #related,
 :root[data-dootube-focus] .ytp-ce-element,
 :root[data-dootube-focus] .ytp-endscreen-content,

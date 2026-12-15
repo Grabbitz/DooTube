@@ -491,6 +491,7 @@ pub struct PagePrefs {
     /// Ask DooTube for SponsorBlock segments and skip them.
     pub sponsorblock: bool,
     pub ab_loop: bool,
+    pub default_speed: bool,
 }
 
 /// Applies changed settings to an open page; new pages get them from [`page_script`].
@@ -539,6 +540,7 @@ pub fn page_script(prefs: PagePrefs) -> String {
   let rateSource = "";
   document.addEventListener("playing", (event) => {{
     const media = event.target;
+    if (prefs.default_speed && host === "www.youtube.com" && location.pathname === "/watch") return;
     const rate = Number(localStorage.getItem("dootubeRate"));
     if (!(media instanceof HTMLMediaElement) || !rate || media.currentSrc === rateSource) return;
     rateSource = media.currentSrc;
@@ -552,7 +554,7 @@ pub fn page_script(prefs: PagePrefs) -> String {
     const title = (heading && heading.textContent || link && link.getAttribute("title") || "").trim().slice(0, 200);
     post({{ type: "contextlink", url: link ? link.href : "", title }});
   }}, true);
-  // A–B loop (Settings → Beta): `a` marks the start, `b` the end, `clear` stops. The loop
+  // A–B loop (Settings → Playback): `a` marks the start, `b` the end, `clear` stops. The loop
   // belongs to the playing element and ends when it loads another video.
   window.__dootubeLoop = (command) => {{
     if (!prefs.ab_loop) return "none";
@@ -629,7 +631,7 @@ pub fn page_script(prefs: PagePrefs) -> String {
       const at = resumeTimes()[id];
       if (at && at < main.video.duration - 20) main.video.currentTime = at;
     }}, true);
-    // SponsorBlock (Settings → Beta): DooTube fetches a video's segments when it starts; each
+    // SponsorBlock (Settings → Playback): DooTube fetches a video's segments when it starts; each
     // is skipped once, outside ads.
     let segmentsAsked = "", segmentsFor = "", segments = [], skipped = new Set();
     window.__dootubeSegments = (id, list) => {{
@@ -700,6 +702,44 @@ pub fn page_script(prefs: PagePrefs) -> String {
 /// `previous`); see `music_player.js`.
 pub fn music_control_script(action: &str) -> String {
     format!("window.__dootubeControl && window.__dootubeControl({action:?})")
+}
+
+/// Starts playback of the track (`id`) Continue Listening just restored: presses the player
+/// bar's play/pause button while that track's media stays paused, retrying until it plays
+/// or 15s pass. Every tick re-checks the deadline first and that the page still shows `id`
+/// (by URL or player) — a same-document navigation to another track stops the loop instead
+/// of toggling it.
+pub fn music_restore_play_script(id: &str) -> String {
+    format!(
+        r##"(() => {{
+  const expected = {id:?};
+  const started = Date.now();
+  let lastClick = 0;
+  const currentIds = () => {{
+    const ids = new Set();
+    const fromUrl = new URL(location.href).searchParams.get("v");
+    if (fromUrl) ids.add(fromUrl);
+    try {{
+      const fromPlayer = document.querySelector("#movie_player")?.getVideoData?.()?.video_id;
+      if (fromPlayer) ids.add(fromPlayer);
+    }} catch (_) {{}}
+    return ids;
+  }};
+  const tick = () => {{
+    if (Date.now() - started >= 15000) return;
+    const ids = currentIds();
+    if (ids.size && !ids.has(expected)) return;
+    const media = document.querySelector("ytmusic-player video, video");
+    if (media && !media.paused) return;
+    if (ids.has(expected) && window.__dootubeControl && Date.now() - lastClick > 2000) {{
+      lastClick = Date.now();
+      window.__dootubeControl("playpause");
+    }}
+    setTimeout(tick, 400);
+  }};
+  tick();
+}})()"##
+    )
 }
 
 /// Keep page fullscreen events in the main app window instead of asking WebKit to create its

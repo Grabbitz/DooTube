@@ -1,6 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod account;
 mod beta;
+mod bookmarks;
 mod cinema_bar;
 mod core;
 mod effects;
@@ -17,6 +18,10 @@ mod page_state;
 mod palette;
 mod panes;
 mod playback;
+mod power;
+mod power_playlist;
+mod power_prefs;
+mod power_services;
 mod queue;
 mod settings;
 mod sidebar;
@@ -195,6 +200,8 @@ struct AppIvars {
     /// YouTube Music's player-bar track; an empty title means nothing is loaded.
     track: RefCell<web::Track>,
     last_music_track: OnceCell<RefCell<Option<music_resume::LastMusicTrack>>>,
+    /// A Music track restored by Continue Listening, to play once its page finishes loading.
+    pending_music_play: RefCell<Option<String>>,
     /// Downloaded artwork for `track`, with the URL it came from.
     artwork: RefCell<Option<(String, Retained<NSImage>)>>,
     now_playing: OnceCell<ui::NowPlayingCard>,
@@ -545,6 +552,18 @@ define_class!(
         fn did_finish_navigation(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
             self.refresh_sign_in_state();
             self.maybe_fetch_account_identity_in(web_view);
+            if self.mode_of(web_view) == Some(Mode::Music) {
+                let url = unsafe { web_view.URL() }
+                    .and_then(|url| url.absoluteString())
+                    .and_then(|text| Url::parse(&text.to_string()).ok());
+                let loaded = url.as_ref().and_then(video_id);
+                // A watch page finished loading: consume a pending restore for it, if any.
+                if let Some(id) = loaded
+                    && self.ivars().pending_music_play.borrow_mut().take() == Some(id.clone())
+                {
+                    run_js(web_view, &web::music_restore_play_script(&id));
+                }
+            }
         }
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_provisional(
@@ -580,6 +599,10 @@ define_class!(
             let (Some(web), body) = (unsafe { message.webView() }, unsafe { message.body() }) else {
                 return;
             };
+            if unsafe { message.name() }.isEqualToString(ns_string!("dootubeTools")) {
+                self.on_power_request(message, &web, &body);
+                return;
+            }
             if self.mode_of(&web).is_none() {
                 return;
             }
@@ -893,6 +916,10 @@ define_class!(
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             self.validate(item)
+        }
+        #[unsafe(method(bookmarkTimestamp:))]
+        fn action_bookmark_timestamp(&self, _sender: Option<&AnyObject>) {
+            self.bookmark_timestamp();
         }
         #[unsafe(method(toggleMusicPin:))]
         fn action_toggle_music_pin(&self, _sender: Option<&AnyObject>) {
@@ -1228,6 +1255,14 @@ define_class!(
         fn action_delete_list(&self, _sender: Option<&AnyObject>) {
             self.delete_list();
         }
+        #[unsafe(method(importPowerSettings:))]
+        fn action_import_power_settings(&self, _sender: Option<&AnyObject>) {
+            self.import_power_settings();
+        }
+        #[unsafe(method(exportPowerSettings:))]
+        fn action_export_power_settings(&self, _sender: Option<&AnyObject>) {
+            self.export_power_settings();
+        }
         #[unsafe(method(importLists:))]
         fn action_import_lists(&self, _sender: Option<&AnyObject>) {
             self.import_lists();
@@ -1282,6 +1317,7 @@ impl AppDelegate {
             account_photo: RefCell::new(None),
             track: RefCell::new(web::Track::default()),
             last_music_track: OnceCell::new(),
+            pending_music_play: RefCell::new(None),
             artwork: RefCell::new(None),
             now_playing: OnceCell::new(),
             music_status_item: RefCell::new(None),

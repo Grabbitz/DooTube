@@ -1,5 +1,5 @@
-//! Beta features, each off until turned on in Settings → Beta: SponsorBlock skipping, an A–B
-//! loop, frame capture, and shortcuts that work in any app.
+//! Optional playback extras, each off until turned on in Settings → Playback: SponsorBlock
+//! skipping, an A–B loop, frame capture, and shortcuts that work in any app.
 
 use super::*;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard};

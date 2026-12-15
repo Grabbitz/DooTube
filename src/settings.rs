@@ -3,9 +3,9 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSPopUpButton, NSTabViewController,
-    NSTabViewControllerTabStyle, NSTabViewItem, NSUserInterfaceItemIdentification,
-    NSViewController,
+    NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField,
+    NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem,
+    NSUserInterfaceItemIdentification, NSViewController,
 };
 use objc2_foundation::NSUserDefaults;
 
@@ -37,6 +37,7 @@ pub(crate) enum Kind {
     Toggle(bool),
     /// Menu titles and stored values; the first is the default.
     Choice(&'static [(&'static str, &'static str)]),
+    Text(bool),
 }
 
 pub(crate) struct Setting {
@@ -131,6 +132,34 @@ const PLAYBACK: &[Setting] = &[
         detail: "Otherwise playback pauses when you close, minimize, or hide DooTube.",
         kind: Kind::Toggle(false),
     },
+    Setting {
+        key: SPONSORBLOCK,
+        title: "Skip sponsor segments (SponsorBlock)",
+        detail: "Skips sponsor and self-promotion segments marked by the SponsorBlock community. \
+                 Only the first four characters of a hash of the video's ID are sent.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: LOOP,
+        title: "A–B loop",
+        detail: "Controls menu: mark a start (⌥⌘[) and an end (⌥⌘]) to repeat that part; \
+                 ⌥⌘\\ clears it.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: CAPTURE,
+        title: "Capture frame",
+        detail: "Controls → Capture Frame (⌥⌘C) saves the video's current picture to \
+                 Pictures → DooTube and copies it.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: GLOBAL_KEYS,
+        title: "Shortcuts that work in any app",
+        detail: "⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, and ⌃⌥⌘[ goes back. Shortcuts control \
+                 the section that's playing, or the open section when paused.",
+        kind: Kind::Toggle(false),
+    },
 ];
 
 const APPEARANCE: &[Setting] = &[
@@ -178,8 +207,8 @@ const APPEARANCE: &[Setting] = &[
     },
     Setting {
         key: HIDE_SHORTS,
-        title: "Hide Shorts shelves",
-        detail: "In Home, Subscriptions, and search. The Shorts tab still opens them.",
+        title: "Hide Shorts shelves and sidebar entry",
+        detail: "In Home, Subscriptions, search, and the sidebar. Direct Shorts links still work.",
         kind: Kind::Toggle(true),
     },
     Setting {
@@ -190,54 +219,147 @@ const APPEARANCE: &[Setting] = &[
     },
 ];
 
-const BETA: &[Setting] = &[
+const FEED: &[Setting] = &[
     Setting {
-        key: SPONSORBLOCK,
-        title: "Skip sponsor segments (SponsorBlock)",
-        detail: "Skips sponsor and self-promotion segments marked by the SponsorBlock community. \
-                 Only the first four characters of a hash of the video's ID are sent.",
+        key: "PowerHideWatched",
+        title: "Hide watched videos",
+        detail: "Hide videos whose watched progress meets the threshold.",
         kind: Kind::Toggle(false),
     },
     Setting {
-        key: LOOP,
-        title: "A–B loop",
-        detail: "Controls → Beta: mark a start (⌥⌘[) and an end (⌥⌘]) to repeat that part; \
-                 ⌥⌘\\ clears it.",
+        key: "watchedThreshold",
+        title: "Watched threshold (%)",
+        detail: "From 1 to 100.",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "PowerFocusHome",
+        title: "Hide the Home feed",
+        detail: "",
         kind: Kind::Toggle(false),
     },
     Setting {
-        key: CAPTURE,
-        title: "Capture frame",
-        detail: "Controls → Beta → Capture Frame (⌥⌘C) saves the video's current picture to \
-                 Pictures → DooTube and copies it.",
+        key: "PowerFocusRecs",
+        title: "Hide suggested videos",
+        detail: "",
         kind: Kind::Toggle(false),
     },
     Setting {
-        key: GLOBAL_KEYS,
-        title: "Shortcuts that work in any app",
-        detail: "⌃⌥⌘P plays or pauses, ⌃⌥⌘] skips, and ⌃⌥⌘[ goes back. Shortcuts control \
-                 the section that's playing, or the open section when paused.",
+        key: "PowerFocusComments",
+        title: "Hide comments",
+        detail: "",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerFocusEnd",
+        title: "Hide end-screen cards",
+        detail: "",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerCleanSearch",
+        title: "Clean search results",
+        detail: "Hide unrelated shelves in search results.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerFolders",
+        title: "Subscription folders",
+        detail: "Organize subscriptions into folders on YouTube.",
         kind: Kind::Toggle(false),
     },
 ];
+const TOOLS: &[Setting] = &[
+    Setting {
+        key: "PowerTranscript",
+        title: "Transcript tools",
+        detail: "Find and copy a video's transcript.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerSummary",
+        title: "Transcript summaries",
+        detail: "Send transcript text to the configured endpoint when requested.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerPlaylistTools",
+        title: "Playlist tools",
+        detail: "Manage playlists using your Google account.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerSpeed",
+        title: "Remember playback speed",
+        detail: "",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "speed",
+        title: "Playback speed",
+        detail: "From 0.3 to 4.0, in 0.1 increments.",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "PowerScrollVolume",
+        title: "Scroll to adjust volume",
+        detail: "Scroll over the player to change its volume.",
+        kind: Kind::Toggle(false),
+    },
+    Setting {
+        key: "PowerDislikes",
+        title: "Show estimated dislikes",
+        detail: "Requests estimates from Return YouTube Dislike.",
+        kind: Kind::Toggle(false),
+    },
+];
+const CONNECTIONS: &[Setting] = &[
+    Setting {
+        key: "endpoint",
+        title: "Summary endpoint",
+        detail: "HTTPS chat completions URL, or HTTP on localhost. Changing it clears the API key.",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "model",
+        title: "Model",
+        detail: "",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "key",
+        title: "API key",
+        detail: "Stored in macOS Keychain; never included in backups.",
+        kind: Kind::Text(true),
+    },
+    Setting {
+        key: "clientId",
+        title: "OAuth desktop client ID",
+        detail: "Optional Google desktop application client ID.",
+        kind: Kind::Text(false),
+    },
+    Setting {
+        key: "clientSecret",
+        title: "OAuth client secret",
+        detail: "Optional; stored in macOS Keychain and never included in backups.",
+        kind: Kind::Text(true),
+    },
+];
 
-/// The panes: title, SF Symbol, settings, and an optional note above them.
-const PANES: [(&str, &str, &[Setting], &str); 4] = [
-    ("General", "gearshape", GENERAL, ""),
-    ("Playback", "play.rectangle", PLAYBACK, ""),
-    ("Appearance", "paintpalette", APPEARANCE, ""),
-    (
-        "Beta",
-        "flask",
-        BETA,
-        "Experimental. These may change, or stop working when YouTube changes its pages.",
-    ),
+/// The panes: title, SF Symbol, settings.
+const PANES: [(&str, &str, &[Setting]); 6] = [
+    ("General", "gearshape", GENERAL),
+    ("Playback", "play.rectangle", PLAYBACK),
+    ("Appearance", "paintpalette", APPEARANCE),
+    ("Feed", "rectangle.stack", FEED),
+    ("Tools", "wrench.and.screwdriver", TOOLS),
+    ("Connections", "network", CONNECTIONS),
 ];
 
 fn setting(key: &str) -> Option<&'static Setting> {
     PANES
         .iter()
-        .flat_map(|(_, _, settings, _)| settings.iter())
+        .flat_map(|(_, _, settings)| settings.iter())
         .find(|setting| setting.key == key)
 }
 
@@ -279,6 +401,56 @@ pub(crate) fn set_choice(key: &str, value: &str) {
     }
 }
 
+pub(crate) fn backup_native() -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
+        let value = match setting.kind {
+            Kind::Toggle(_) => serde_json::json!(flag(setting.key)),
+            Kind::Choice(_) => serde_json::json!(choice(setting.key)),
+            Kind::Text(_) => continue,
+        };
+        map.insert(setting.key.to_owned(), value);
+    }
+    serde_json::Value::Object(map)
+}
+
+pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
+    let map = value.as_object().ok_or("Invalid native settings")?;
+    let all: Vec<_> = GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE).collect();
+    if map.len() != all.len() {
+        return Err("Incomplete native settings".into());
+    }
+    for setting in all {
+        let valid = match setting.kind {
+            Kind::Toggle(_) => map
+                .get(setting.key)
+                .is_some_and(serde_json::Value::is_boolean),
+            Kind::Choice(options) => map
+                .get(setting.key)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|value| options.iter().any(|(_, allowed)| *allowed == value)),
+            Kind::Text(_) => false,
+        };
+        if !valid {
+            return Err(format!("Invalid native setting: {}", setting.key));
+        }
+    }
+    Ok(())
+}
+
+impl AppDelegate {
+    pub(crate) fn restore_native_settings(&self, value: &serde_json::Value) {
+        for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
+            match setting.kind {
+                Kind::Toggle(_) => set_flag(setting.key, value[setting.key].as_bool().unwrap()),
+                Kind::Choice(_) => set_choice(setting.key, value[setting.key].as_str().unwrap()),
+                Kind::Text(_) => continue,
+            }
+            self.apply_setting(setting.key);
+        }
+    }
+}
+
 fn secondary(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
     let field = NSTextField::wrappingLabelWithString(&ns(text), mtm);
     field.setFont(Some(&NSFont::systemFontOfSize(11.)));
@@ -299,12 +471,17 @@ impl AppDelegate {
         let mtm = self.mtm();
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
-        for (title, symbol, settings, note) in PANES {
+        for (title, symbol, settings) in PANES {
             let controller = NSViewController::new(mtm);
-            let view = self.settings_pane(settings, note);
-            controller.setView(&view);
+            let view = self.settings_pane(settings);
+            let size = view.fittingSize();
+            view.setFrameSize(size);
+            let scroll = NSScrollView::new(mtm);
+            scroll.setHasVerticalScroller(true);
+            scroll.setDocumentView(Some(&view));
+            controller.setView(&scroll);
             controller.setTitle(Some(&ns(title)));
-            controller.setPreferredContentSize(view.fittingSize());
+            controller.setPreferredContentSize(NSSize::new(600., size.height.min(480.)));
             let item = NSTabViewItem::tabViewItemWithViewController(&controller);
             item.setLabel(&ns(title));
             item.setImage(ui::symbol(symbol, title).as_deref());
@@ -323,7 +500,7 @@ impl AppDelegate {
     }
 
     /// One pane: a two-column form, labels right-aligned, each control with its explanation.
-    fn settings_pane(&self, settings: &[Setting], note: &str) -> Retained<NSView> {
+    fn settings_pane(&self, settings: &[Setting]) -> Retained<NSView> {
         let mtm = self.mtm();
         let target: &AnyObject = self.as_ref();
         let mut rows = Vec::new();
@@ -339,6 +516,26 @@ impl AppDelegate {
                         )
                     };
                     (NSView::new(mtm), checkbox.into_super())
+                }
+                Kind::Text(secure) => {
+                    let field: Retained<NSTextField> = if secure {
+                        NSSecureTextField::new(mtm).into_super()
+                    } else {
+                        NSTextField::new(mtm)
+                    };
+                    unsafe {
+                        field.setTarget(Some(target));
+                        field.setAction(Some(sel!(settingChanged:)));
+                    }
+                    field.setPlaceholderString(Some(&ns(if secure {
+                        "Unchanged — enter a replacement"
+                    } else {
+                        setting.title
+                    })));
+                    ui::activate(&[field.widthAnchor().constraintEqualToConstant(350.)]);
+                    let label =
+                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                    (label.into_super().into_super(), field.into_super())
                 }
                 Kind::Choice(options) => {
                     let popup = NSPopUpButton::new(mtm);
@@ -367,8 +564,22 @@ impl AppDelegate {
             cell.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
             cell.setSpacing(3.);
             cell.addArrangedSubview(&control);
-            if !setting.detail.is_empty() {
-                let detail = secondary(mtm, setting.detail);
+            if !setting.detail.is_empty() || matches!(setting.kind, Kind::Text(_)) {
+                let detail_text = if matches!(setting.kind, Kind::Text(_)) {
+                    if matches!(setting.kind, Kind::Text(true)) {
+                        format!(
+                            "{} Press Return to replace; submit an empty field to clear.",
+                            setting.detail
+                        )
+                    } else if setting.detail.is_empty() {
+                        "Press Return to save.".to_owned()
+                    } else {
+                        format!("{} Press Return to save.", setting.detail)
+                    }
+                } else {
+                    setting.detail.to_owned()
+                };
+                let detail = secondary(mtm, &detail_text);
                 // Lines up under the checkbox's title rather than its box.
                 let indent = if matches!(setting.kind, Kind::Toggle(_)) {
                     20.
@@ -404,16 +615,6 @@ impl AppDelegate {
             bottom: 28.,
             right: 32.,
         });
-        if !note.is_empty() {
-            let banner = NSStackView::new(mtm);
-            banner.setSpacing(8.);
-            let flask = NSImageView::new(mtm);
-            flask.setImage(ui::symbol("flask.fill", "Beta").as_deref());
-            flask.setContentTintColor(Some(&cinema_bar::warm_color()));
-            banner.addArrangedSubview(&flask);
-            banner.addArrangedSubview(&secondary(mtm, note));
-            view.addArrangedSubview(&banner);
-        }
         view.addArrangedSubview(&grid);
         ui::activate(&[view
             .widthAnchor()
@@ -424,7 +625,9 @@ impl AppDelegate {
     /// Shows every control's current value (menus may have changed some).
     pub(crate) fn refresh_settings(&self) {
         for (key, control) in self.ivars().settings_controls.borrow().iter() {
-            if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
+            if let Some(field) = control.downcast_ref::<NSTextField>() {
+                field.setStringValue(&ns(&power_prefs::field_value(key)));
+            } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
                 if let Some(Kind::Choice(options)) = setting(key).map(|setting| &setting.kind) {
                     let value = choice(key);
                     let index = options.iter().position(|(_, v)| *v == value).unwrap_or(0);
@@ -448,7 +651,21 @@ impl AppDelegate {
         let Some(setting) = setting(&key) else {
             return;
         };
-        if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
+        if let Some(field) = control.downcast_ref::<NSTextField>() {
+            let value = field.stringValue().to_string();
+            let result = if matches!(setting.key, "watchedThreshold" | "speed") {
+                serde_json::from_str::<serde_json::Value>(&value)
+                    .map_err(|_| "Enter a valid number.".to_owned())
+                    .and_then(|value| power_prefs::set_number(setting.key, value))
+            } else {
+                power_prefs::set_connection_field(setting.key, &value)
+            };
+            if let Err(error) = result {
+                self.show_notice(&format!("Couldn't save setting: {error}"));
+                self.refresh_settings();
+                return;
+            }
+        } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
             if let Kind::Choice(options) = setting.kind
                 && let Some((_, value)) = usize::try_from(popup.indexOfSelectedItem())
                     .ok()
@@ -460,6 +677,13 @@ impl AppDelegate {
             set_flag(setting.key, checkbox.state() == NSControlStateValueOn);
         }
         self.apply_setting(setting.key);
+        if !matches!(
+            setting.key,
+            RESUME | QUALITY | FOCUS | HIDE_SHORTS | SPONSORBLOCK | LOOP
+        ) {
+            self.apply_page_prefs();
+        }
+        self.refresh_settings();
     }
 
     /// Makes a changed setting take effect now.
@@ -512,5 +736,28 @@ impl AppDelegate {
         } else {
             Mode::YouTube
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_complete_native_backup_before_import() {
+        let mut values = serde_json::Map::new();
+        for item in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
+            let value = match item.kind {
+                Kind::Toggle(default) => serde_json::json!(default),
+                Kind::Choice(options) => serde_json::json!(options[0].1),
+                Kind::Text(_) => unreachable!(),
+            };
+            values.insert(item.key.to_owned(), value);
+        }
+        let mut backup = serde_json::Value::Object(values);
+        assert!(validate_native(&backup).is_ok());
+        backup[QUALITY] = serde_json::json!("not-a-quality");
+        assert!(validate_native(&backup).is_err());
+        backup.as_object_mut().unwrap().remove(QUALITY);
+        assert!(validate_native(&backup).is_err());
     }
 }

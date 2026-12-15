@@ -73,11 +73,13 @@ impl AppDelegate {
             !current.title.is_empty() && current.video_id == track.video_id
         };
         let url = track.url();
+        let pending_id = track.video_id.clone();
         drop(last);
         if already_loaded {
             self.show_music_from_menu_bar();
             return;
         }
+        *self.ivars().pending_music_play.borrow_mut() = Some(pending_id);
         let app = NSApplication::sharedApplication(self.mtm());
         app.unhide(None);
         self.open_link(&url);
