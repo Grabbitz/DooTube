@@ -96,15 +96,21 @@ impl AppDelegate {
         }
         let border = motion::color(rgb, 0.38);
         if let Some(panel) = ivars.queue_panel.get() {
+            motion::border_transition(panel, &border, 0.38);
             panel.setBorderColor(&border);
         }
         if let Some(panel) = ivars.bookmarks_panel.get() {
+            motion::border_transition(&panel.drawer, &border, 0.38);
             panel.drawer.setBorderColor(&border);
         }
         if let Some(panel) = ivars.lyrics_panel.get() {
+            motion::border_transition(&panel.drawer, &border, 0.38);
             panel.drawer.setBorderColor(&border);
         }
         self.tint_mini_player(rgb);
+        for (_, control) in ivars.settings_controls.borrow().iter() {
+            ui::sync_toggle_accent(control);
+        }
     }
 
     /// Shows the section's page with a short crossfade from the other one.

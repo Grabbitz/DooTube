@@ -1133,6 +1133,10 @@ define_class!(
         fn action_setting_changed(&self, sender: &NSControl) {
             self.setting_changed(sender);
         }
+        #[unsafe(method(settingSwatchClicked:))]
+        fn action_setting_swatch_clicked(&self, sender: &NSControl) {
+            self.setting_swatch_clicked(sender);
+        }
         #[unsafe(method(loopStart:))]
         fn action_loop_start(&self, _sender: Option<&AnyObject>) {
             self.loop_command("a");

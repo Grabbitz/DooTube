@@ -101,7 +101,7 @@ impl AppDelegate {
         let generation = &self.ivars().auto_next_generation;
         generation.set(generation.get().wrapping_add(1));
         if let Some(notice) = self.ivars().auto_next_notice.get() {
-            notice.root.setHidden(true);
+            notice.hide();
         }
     }
 

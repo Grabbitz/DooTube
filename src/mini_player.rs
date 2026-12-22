@@ -89,6 +89,8 @@ pub(crate) struct MiniPlayer {
     close: Retained<NSButton>,
     time: Retained<NSTextField>,
     slider: Retained<NSSlider>,
+    eq: Retained<NSStackView>,
+    eq_bars: Vec<Retained<NSBox>>,
     /// The artwork image last drawn, so play/pause updates don't redraw it.
     artwork_token: Cell<usize>,
 }
@@ -316,7 +318,28 @@ impl AppDelegate {
                 slider.setAction(Some(sel!(miniPlayerSeek:)));
             }
 
-            for view in [&art as &NSView, &info, &controls, &time, &slider, &close] {
+            let eq_bars: Vec<Retained<NSBox>> = (0..3)
+                .map(|_| {
+                    let bar = ui::surface(mtm, 1.5, &cinema_bar::accent_alpha(0.95));
+                    bar.setBorderWidth(0.);
+                    ui::activate(&[
+                        bar.widthAnchor().constraintEqualToConstant(3.),
+                        bar.heightAnchor().constraintEqualToConstant(13.),
+                    ]);
+                    bar
+                })
+                .collect();
+            let eq = NSStackView::new(mtm);
+            eq.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+            eq.setAlignment(objc2_app_kit::NSLayoutAttribute::Bottom);
+            eq.setSpacing(2.);
+            eq.setTranslatesAutoresizingMaskIntoConstraints(false);
+            for bar in &eq_bars {
+                eq.addArrangedSubview(bar);
+            }
+            eq.setHidden(true);
+
+            for view in [&art as &NSView, &info, &controls, &time, &slider, &close, &eq] {
                 host.addSubview(view);
             }
             ui::activate(&[
@@ -329,9 +352,13 @@ impl AppDelegate {
                 info.leadingAnchor()
                     .constraintEqualToAnchor_constant(&art.trailingAnchor(), 14.),
                 info.trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -16.),
+                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -34.),
                 info.centerYAnchor()
                     .constraintEqualToAnchor(&art.centerYAnchor()),
+                eq.trailingAnchor()
+                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -14.),
+                eq.bottomAnchor()
+                    .constraintEqualToAnchor_constant(&time.topAnchor(), -4.),
                 controls
                     .centerXAnchor()
                     .constraintEqualToAnchor(&info.centerXAnchor()),
@@ -382,6 +409,8 @@ impl AppDelegate {
                 close,
                 time,
                 slider,
+                eq,
+                eq_bars,
                 artwork_token: Cell::new(usize::MAX),
             }
         })
@@ -406,7 +435,7 @@ impl AppDelegate {
             let panel = self.mini_player().panel.clone();
             let fading = panel.clone();
             motion::animate(
-                0.18,
+                0.14,
                 false,
                 move || fading.animator().setAlphaValue(0.),
                 move || {
@@ -425,7 +454,7 @@ impl AppDelegate {
         let mini = self.mini_player();
         self.update_mini_player();
         mini.panel.orderFront(None);
-        motion::spring_in(&mini.host, 0., -14.);
+        motion::scale_in(&mini.host, 0.94, 0., -10.);
     }
 
     fn mini_source(&self) -> MiniSource {
@@ -446,6 +475,14 @@ impl AppDelegate {
     }
 
     pub(crate) fn mini_player_control(&self, action: &str) {
+        if let Some(mini) = self.ivars().mini_player.get() {
+            match action {
+                "playPause" => motion::pop(&mini.play_pause),
+                "previous" => motion::press_scale(&mini.previous, 0.88, 0.16),
+                "next" => motion::press_scale(&mini.next, 0.88, 0.16),
+                _ => {}
+            }
+        }
         match self.mini_source() {
             MiniSource::YouTube => {
                 let mapped = match action {
@@ -466,6 +503,9 @@ impl AppDelegate {
     pub(crate) fn mini_player_cycle_speed(&self) {
         if self.mini_source() != MiniSource::YouTube {
             return;
+        }
+        if let Some(mini) = self.ivars().mini_player.get() {
+            motion::pop(&mini.speed);
         }
         let Some(pane) = self.pane(Mode::YouTube) else {
             return;
@@ -523,6 +563,21 @@ impl AppDelegate {
             return;
         }
         let resuming = source == MiniSource::ResumeMusic;
+        let is_playing = match source {
+            MiniSource::YouTube => ivars.youtube_playback.borrow().playing,
+            MiniSource::Music => ivars.track.borrow().playing,
+            MiniSource::ResumeMusic | MiniSource::Empty => false,
+        };
+        if is_playing == mini.eq.isHidden() {
+            mini.eq.setHidden(!is_playing);
+            for (bar, period) in mini.eq_bars.iter().zip([0.85, 1.2, 0.72]) {
+                if is_playing {
+                    motion::pulse_height(bar, 0.25, period);
+                } else {
+                    motion::stop(bar);
+                }
+            }
+        }
         let (title_text, artist_text, name, description, image) = match source {
             MiniSource::YouTube => {
                 let pb = ivars.youtube_playback.borrow();
@@ -656,8 +711,14 @@ impl AppDelegate {
             return;
         };
         mini.slider.setTrackFillColor(Some(&motion::color(rgb, 1.)));
+        let border = motion::color(rgb, 0.35);
+        motion::border_transition(&mini.host, &border, 0.38);
         if let Some(layer) = mini.host.layer() {
-            layer.setBorderColor(Some(&motion::color(rgb, 0.35).CGColor()));
+            layer.setBorderColor(Some(&border.CGColor()));
+        }
+        for bar in &mini.eq_bars {
+            motion::fill_transition(bar, 0.38);
+            bar.setFillColor(&motion::color(rgb, 0.95));
         }
     }
 
@@ -667,13 +728,18 @@ impl AppDelegate {
         let Some(mini) = self.ivars().mini_player.get() else {
             return;
         };
-        let (info, controls, close) =
-            (mini.info.clone(), mini.controls.clone(), mini.close.clone());
+        let (info, controls, close, eq) = (
+            mini.info.clone(),
+            mini.controls.clone(),
+            mini.close.clone(),
+            mini.eq.clone(),
+        );
         motion::animate(
-            0.2,
+            0.16,
             false,
             move || {
                 info.animator().setAlphaValue(if inside { 0. } else { 1. });
+                eq.animator().setAlphaValue(if inside { 0. } else { 1. });
                 controls
                     .animator()
                     .setAlphaValue(if inside { 1. } else { 0. });

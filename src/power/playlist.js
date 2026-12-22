@@ -16,13 +16,19 @@
     host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646';
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>
-      :host{color-scheme:light dark;font:13px system-ui,sans-serif;--accent:var(--dootube-accent, 56 199 255)}
-      .panel{width:280px;max-width:calc(100vw - 32px);background:#0d1320;color:#eaf3ff;border:1px solid rgb(var(--accent) / 0.25);border-radius:12px;padding:12px;box-shadow:0 8px 28px #000a;box-sizing:border-box}
-      h2{font-size:15px;margin:0 0 8px} input{box-sizing:border-box;width:100%;margin:4px 0;padding:7px;background:#141f33;color:#eff6ff;border:1px solid #283b56;border-radius:6px}
+      :host{color-scheme:light dark;font:13px system-ui,sans-serif;--accent:var(--dootube-accent, 56 199 255);--dt-ease:cubic-bezier(0.16,1,0.3,1)}
+      @keyframes dt-panel-in{from{opacity:0;transform:translateY(10px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+      @keyframes dt-reveal{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+      .panel{width:280px;max-width:calc(100vw - 32px);background:#0d1320;color:#eaf3ff;border:1px solid rgb(var(--accent) / 0.25);border-radius:12px;padding:12px;box-shadow:0 8px 28px #000a;box-sizing:border-box;animation:dt-panel-in 0.26s var(--dt-ease) both}
+      h2{font-size:15px;margin:0 0 8px} input{box-sizing:border-box;width:100%;margin:4px 0;padding:7px;background:#141f33;color:#eff6ff;border:1px solid #283b56;border-radius:6px;transition:border-color 0.18s var(--dt-ease)}
+      input:focus{border-color:rgb(var(--accent) / 0.7)}
       input:focus-visible,button:focus-visible{outline:2px solid rgb(var(--accent));outline-offset:2px}
-      button{margin:3px 3px 3px 0;padding:6px 8px;background:#1a2942;color:#eaf3ff;border:1px solid #283b56;border-radius:6px;cursor:pointer}
+      button{margin:3px 3px 3px 0;padding:6px 8px;background:#1a2942;color:#eaf3ff;border:1px solid #283b56;border-radius:6px;cursor:pointer;transition:background-color 0.16s var(--dt-ease),border-color 0.16s var(--dt-ease),transform 0.14s var(--dt-ease),opacity 0.16s var(--dt-ease)}
       button:hover:not(:disabled){background:rgb(var(--accent) / 0.16);border-color:rgb(var(--accent) / 0.45)}
+      button:active:not(:disabled){transform:scale(0.97)}
+      .confirmation:not([hidden]){animation:dt-reveal 0.2s var(--dt-ease) both}
       p{margin:6px 0;line-height:1.35} .status{overflow-wrap:anywhere} small{color:#9eb2cc}
+      @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:0.01ms !important;animation-iteration-count:1 !important;transition-duration:0.01ms !important}}
     </style><section class="panel" aria-label="Playlist tools"><h2>Playlist tools</h2>
       <input type="search" aria-label="Search loaded playlist videos" placeholder="Search loaded videos">
       <p class="count"></p><div><button data-action="all">Select visible</button><button data-action="clear">Clear selection</button></div>
@@ -69,6 +75,18 @@
       const data = rowData(row);
       return `${data.videoId}|${data.position}|${data.list}`;
     }
+    const checkboxStyle = document.createElement('style');
+    checkboxStyle.textContent = `
+      input.dt-playlist-check{appearance:none;-webkit-appearance:none;position:relative;z-index:1;flex:none;width:20px;height:20px;margin:8px;border-radius:6px;border:1.5px solid rgb(var(--dootube-accent,56 199 255) / 0.48);background:#0f1728;cursor:pointer;vertical-align:middle;transition:background-color 0.18s cubic-bezier(0.16,1,0.3,1),border-color 0.18s cubic-bezier(0.16,1,0.3,1),box-shadow 0.2s cubic-bezier(0.16,1,0.3,1),transform 0.15s cubic-bezier(0.16,1,0.3,1)}
+      input.dt-playlist-check:hover{border-color:rgb(var(--dootube-accent,56 199 255) / 0.85);transform:scale(1.06)}
+      input.dt-playlist-check:active{transform:scale(0.9)}
+      input.dt-playlist-check:checked{background:rgb(var(--dootube-accent,56 199 255));border-color:rgb(var(--dootube-accent,56 199 255));box-shadow:0 0 0 3px rgb(var(--dootube-accent,56 199 255) / 0.22)}
+      input.dt-playlist-check::after{content:'';position:absolute;left:5.5px;top:2px;width:5px;height:10px;border:solid #08101c;border-width:0 2.2px 2.2px 0;transform:rotate(45deg) scale(0);opacity:0;transition:transform 0.2s cubic-bezier(0.16,1,0.3,1),opacity 0.14s ease}
+      input.dt-playlist-check:checked::after{transform:rotate(45deg) scale(1);opacity:1}
+      input.dt-playlist-check:focus-visible{outline:2px solid rgb(var(--dootube-accent,56 199 255));outline-offset:2px}
+      @media (prefers-reduced-motion: reduce){input.dt-playlist-check,input.dt-playlist-check::after{transition-duration:0.01ms !important}}
+    `;
+    document.head?.append(checkboxStyle);
     function add(row) {
       if (!row.matches('ytd-playlist-video-renderer') &&
           (row.closest('ytd-playlist-video-renderer') || !row.closest('ytd-playlist-video-list-renderer, ytd-playlist-panel-renderer, yt-playlist-view-model'))) return;
@@ -80,8 +98,8 @@
       }
       const box = document.createElement('input');
       box.type = 'checkbox';
+      box.className = 'dt-playlist-check';
       box.setAttribute('aria-label', 'Select playlist video');
-      box.style.cssText = 'position:relative;z-index:1;flex:none;width:20px;height:20px;margin:8px;cursor:pointer';
       rows.set(row, { box, display: row.style.display, identity: identity(row) });
       row.prepend(box);
     }
@@ -231,6 +249,7 @@
       controller.abort();
       for (const [row, entry] of rows) { row.style.display = entry.display; entry.box.remove(); }
       rows.clear();
+      checkboxStyle.remove();
       host.remove();
     };
     ctx.signal.addEventListener('abort', cleanup, { once: true });

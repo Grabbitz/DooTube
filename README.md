@@ -8,11 +8,10 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.3](../../releases/tag/v0.10.3)
+## What's new in [0.10.4](../../releases/tag/v0.10.4)
 
-- **Home is back:** click the house beside Back and Forward or press ⇧⌘H to return to the home page of the current section.
-- **More Music lyrics:** turn on **Settings → Tools → Look up missing Music lyrics**. Open Lyrics (⌃⌘L) while a song plays. If YouTube Music has no lyrics, DooTube tries LRCLIB, then lyrics.ovh. Timed LRCLIB lines follow playback.
-- **Privacy:** extra lookup is off by default. When enabled, it sends the song title and artist to the services it queries while the drawer is open. DooTube compares track duration locally.
+- **Smoother motion & animated switches:** Settings toggles now use GPU-animated pill switches with spring motion, press stretch, live accent glow, and halo pulses. Drawers, Command Palette, Search Suggestions, Notices, and toolbar buttons use crisp ease-out transitions with full Reduce Motion support.
+- **Refined playback & lyrics polish:** smooth ambient accent color transitions across the chrome, clickable preset color swatches and tab crossfades in Settings, an animated Mini Player equalizer, an Auto-Next countdown bar, Apple Music-style synced lyrics fading and smooth scroll, hover/slide-out deletes in Chapters & Bookmarks, and smooth CSS transitions in injected YouTube tools (including custom animated Playlist checkboxes and DeArrow crossfades).
 
 ## YouTube tools in the Mac app
 

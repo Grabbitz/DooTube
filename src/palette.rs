@@ -1,7 +1,7 @@
 //! ⌘K: one box for commands, Music Pins, bookmarks, and saved videos and lists.
 
 use super::*;
-use objc2_app_kit::{NSFontWeightMedium, NSStackViewGravity};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSFontWeightMedium, NSStackViewGravity};
 
 const MAX_ROWS: usize = 9;
 const ROW_HEIGHT: f64 = 40.;
@@ -31,6 +31,7 @@ pub(crate) struct Palette {
     entries: RefCell<Vec<Entry>>,
     shown: RefCell<Vec<usize>>,
     selected: Cell<usize>,
+    open: Cell<bool>,
 }
 
 /// A menu item's shortcut as macOS shows it, such as ⌃⌘S.
@@ -243,6 +244,7 @@ impl AppDelegate {
             entries: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             selected: Cell::new(0),
+            open: Cell::new(false),
         };
         self.ivars().palette.set(palette).ok();
         self.ivars().palette.get()
@@ -252,7 +254,7 @@ impl AppDelegate {
         self.ivars()
             .palette
             .get()
-            .is_some_and(|palette| !palette.card.isHidden())
+            .is_some_and(|palette| palette.open.get())
     }
 
     pub(crate) fn is_palette_field(&self, control: &AnyObject) -> bool {
@@ -387,11 +389,22 @@ impl AppDelegate {
         };
         *palette.entries.borrow_mut() = entries;
         palette.field.setStringValue(ns_string!(""));
-        palette.scrim.setHidden(false);
-        palette.card.setHidden(false);
-        motion::fade_in(&palette.scrim, 0.18);
-        motion::spring_in(&palette.card, 0., 16.);
+        palette.open.set(true);
+        for view in [palette.scrim.as_ref() as &NSView, palette.card.as_ref()] {
+            motion::reset(view);
+            view.setAlphaValue(1.);
+            view.setHidden(false);
+        }
+        motion::fade_in(&palette.scrim, 0.16);
+        motion::scale_in(&palette.card, 0.96, 0., 12.);
         self.filter_command_palette();
+        let rows: Vec<Retained<NSView>> = palette
+            .rows
+            .borrow()
+            .iter()
+            .map(|row| row.clone().into_super())
+            .collect();
+        motion::stagger_in(&rows, 0., 6., 0.018);
         if let Some(window) = self.ivars().window.get() {
             window.makeFirstResponder(Some(&palette.field));
         }
@@ -401,9 +414,32 @@ impl AppDelegate {
         let Some(palette) = self.ivars().palette.get() else {
             return;
         };
-        palette.scrim.setHidden(true);
-        palette.card.setHidden(true);
+        if !palette.open.replace(false) {
+            return;
+        }
         palette.entries.borrow_mut().clear();
+        let scrim = palette.scrim.clone();
+        let card = palette.card.clone();
+        let fading_scrim = scrim.clone();
+        let done_card = card.clone();
+        let this = self.retain();
+        motion::slide_out(card.as_ref(), 0., 8., 0.12, move || {
+            if !this.palette_visible() {
+                scrim.setHidden(true);
+                done_card.setHidden(true);
+            }
+            motion::reset(done_card.as_ref());
+            scrim.setAlphaValue(1.);
+            done_card.setAlphaValue(1.);
+        });
+        motion::animate(
+            0.12,
+            false,
+            move || {
+                fading_scrim.animator().setAlphaValue(0.);
+            },
+            || {},
+        );
         if let (Some(window), Some(pane)) = (self.ivars().window.get(), self.active()) {
             window.makeFirstResponder(Some(&pane.web));
         }
@@ -530,10 +566,14 @@ impl AppDelegate {
         let Some(palette) = self.ivars().palette.get() else {
             return;
         };
-        palette.selected.set(row);
+        let previous = palette.selected.replace(row);
         let (highlight, clear) = (cinema_bar::accent_alpha(0.16), NSColor::clearColor());
+        let has_rows = !palette.shown.borrow().is_empty();
         for (index, view) in palette.rows.borrow().iter().enumerate() {
-            view.setFillColor(if index == row && !palette.shown.borrow().is_empty() {
+            if previous != row && (index == row || index == previous) {
+                motion::fill_transition(view, 0.12);
+            }
+            view.setFillColor(if index == row && has_rows {
                 &highlight
             } else {
                 &clear

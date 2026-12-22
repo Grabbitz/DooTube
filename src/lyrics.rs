@@ -41,10 +41,14 @@ pub(crate) struct LyricsPanel {
     pub song_title: Retained<NSTextField>,
     pub song_artist: Retained<NSTextField>,
     pub search: Retained<NSSearchField>,
+    pub scroll: Retained<NSScrollView>,
     pub lines_stack: Retained<NSStackView>,
     pub body: Retained<NSTextField>,
     pub source: Retained<NSTextField>,
     pub open: Cell<bool>,
+    line_views: RefCell<Vec<Retained<NSTextField>>>,
+    rendered_key: RefCell<String>,
+    last_active: Cell<Option<usize>>,
 }
 
 define_class!(
@@ -318,10 +322,14 @@ impl AppDelegate {
             song_title,
             song_artist,
             search,
+            scroll,
             lines_stack,
             body,
             source,
             open: Cell::new(false),
+            line_views: RefCell::new(Vec::new()),
+            rendered_key: RefCell::new(String::new()),
+            last_active: Cell::new(None),
         }
     }
 
@@ -356,33 +364,37 @@ impl AppDelegate {
             self.next_lyrics_generation();
         }
         if visible {
-            panel.scrim.setHidden(false);
-            panel.drawer.setHidden(false);
+            for view in [panel.scrim.as_ref() as &NSView, panel.drawer.as_ref()] {
+                motion::reset(view);
+                view.setAlphaValue(1.);
+                view.setHidden(false);
+            }
             motion::fade_in(&panel.scrim, 0.18);
-            motion::spring_in(&panel.drawer, 16., 0.);
+            motion::spring_in(&panel.drawer, 36., 0.);
             self.refresh_lyrics_panel();
             self.request_music_lyrics(true);
         } else {
             let scrim = panel.scrim.clone();
             let drawer = panel.drawer.clone();
             let fading_scrim = scrim.clone();
-            let fading_drawer = drawer.clone();
+            let done_drawer = drawer.clone();
             let this = self.retain();
+            motion::slide_out(drawer.as_ref(), 24., 0., 0.14, move || {
+                if !this.lyrics_visible() {
+                    scrim.setHidden(true);
+                    done_drawer.setHidden(true);
+                }
+                motion::reset(done_drawer.as_ref());
+                scrim.setAlphaValue(1.);
+                done_drawer.setAlphaValue(1.);
+            });
             motion::animate(
-                0.18,
+                0.14,
                 false,
                 move || {
                     fading_scrim.animator().setAlphaValue(0.);
-                    fading_drawer.animator().setAlphaValue(0.);
                 },
-                move || {
-                    if !this.lyrics_visible() {
-                        scrim.setHidden(true);
-                        drawer.setHidden(true);
-                    }
-                    scrim.setAlphaValue(1.);
-                    drawer.setAlphaValue(1.);
-                },
+                || {},
             );
         }
     }
@@ -564,15 +576,17 @@ impl AppDelegate {
         panel.song_artist.setStringValue(&ns(&artist));
         panel.song_artist.setHidden(artist.is_empty());
 
-        for view in panel.lines_stack.arrangedSubviews().iter() {
-            panel.lines_stack.removeArrangedSubview(&view);
-            view.removeFromSuperview();
-        }
-
         let query = panel.search.stringValue().to_string();
         if !state.text.trim().is_empty() {
             let lines = filter_lyrics(&state.text, &query);
             if lines.is_empty() {
+                for view in panel.lines_stack.arrangedSubviews().iter() {
+                    panel.lines_stack.removeArrangedSubview(&view);
+                    view.removeFromSuperview();
+                }
+                panel.line_views.borrow_mut().clear();
+                panel.rendered_key.borrow_mut().clear();
+                panel.last_active.set(None);
                 panel.lines_stack.setHidden(true);
                 panel.body.setHidden(false);
                 panel
@@ -585,34 +599,109 @@ impl AppDelegate {
                 panel.lines_stack.setHidden(false);
                 panel.body.setHidden(true);
                 let mtm = self.mtm();
-                let active_idx = clamped_active_line(lines.len().min(1000), state.active_line);
-                let mut active_view: Option<Retained<NSTextField>> = None;
+                let key = format!("{}\0{}", state.video_id, state.text);
+                let rebuilt = *panel.rendered_key.borrow() != key;
+                if rebuilt {
+                    for view in panel.lines_stack.arrangedSubviews().iter() {
+                        panel.lines_stack.removeArrangedSubview(&view);
+                        view.removeFromSuperview();
+                    }
+                    let mut views = Vec::with_capacity(lines.len().min(1000));
+                    for line in lines.iter().take(1000) {
+                        let row = NSTextField::wrappingLabelWithString(&ns(line), mtm);
+                        row.setSelectable(true);
+                        row.setTranslatesAutoresizingMaskIntoConstraints(false);
+                        row.setWantsLayer(true);
+                        panel.lines_stack.addArrangedSubview(&row);
+                        ui::activate(&[row
+                            .widthAnchor()
+                            .constraintEqualToAnchor(&panel.lines_stack.widthAnchor())]);
+                        views.push(row);
+                    }
+                    *panel.line_views.borrow_mut() = views;
+                    *panel.rendered_key.borrow_mut() = key;
+                    panel.last_active.set(None);
+                    panel.lines_stack.layoutSubtreeIfNeeded();
+                }
+                let views = panel.line_views.borrow();
+                let active_idx = clamped_active_line(views.len(), state.active_line);
+                let previous_active = panel.last_active.replace(active_idx);
+                let changed_line = rebuilt || previous_active != active_idx;
                 let highlight = cinema_bar::accent_alpha(1.);
-                let muted = NSColor::secondaryLabelColor();
-                for (idx, line) in lines.into_iter().take(1000).enumerate() {
+                let active_font =
+                    NSFont::systemFontOfSize_weight(16., unsafe { NSFontWeightSemibold });
+                let near_font = NSFont::systemFontOfSize_weight(14., unsafe { NSFontWeightMedium });
+                let base_font = NSFont::systemFontOfSize(14.);
+                let base_color = NSColor::labelColor();
+                for (idx, row) in views.iter().enumerate() {
                     let is_active = active_idx == Some(idx);
-                    let row = NSTextField::wrappingLabelWithString(&ns(&line), mtm);
-                    row.setSelectable(true);
-                    let font = if is_active {
-                        NSFont::systemFontOfSize_weight(15., unsafe { NSFontWeightSemibold })
-                    } else {
-                        NSFont::systemFontOfSize(14.)
+                    let distance = active_idx.map(|a| a.abs_diff(idx));
+                    let target_alpha = match distance {
+                        Some(0) => 1.0,
+                        Some(1) => 0.70,
+                        Some(2) => 0.48,
+                        Some(_) => 0.30,
+                        None => 0.78,
                     };
-                    row.setFont(Some(&font));
-                    row.setTextColor(Some(if is_active { &highlight } else { &muted }));
-                    row.setTranslatesAutoresizingMaskIntoConstraints(false);
-                    panel.lines_stack.addArrangedSubview(&row);
-                    ui::activate(&[row
-                        .widthAnchor()
-                        .constraintEqualToAnchor(&panel.lines_stack.widthAnchor())]);
-                    if is_active {
-                        active_view = Some(row);
+                    row.setFont(Some(if is_active {
+                        &active_font
+                    } else if distance == Some(1) {
+                        &near_font
+                    } else {
+                        &base_font
+                    }));
+                    row.setTextColor(Some(if is_active { &highlight } else { &base_color }));
+                    if changed_line && !rebuilt {
+                        let fading = row.clone();
+                        motion::animate(
+                            0.24,
+                            false,
+                            move || fading.animator().setAlphaValue(target_alpha),
+                            || {},
+                        );
+                    } else {
+                        row.setAlphaValue(target_alpha);
+                    }
+                    if is_active && changed_line {
+                        motion::scale_in(row, 0.97, 0., -3.);
                     }
                 }
-                if let Some(row) = active_view {
-                    row.scrollRectToVisible(row.bounds());
+                if let Some(idx) = active_idx
+                    && changed_line
+                    && let Some(row) = views.get(idx)
+                {
+                    // Smoothly scroll the active lyric toward the upper-middle of the drawer.
+                    let clip = panel.scroll.contentView();
+                    let row_frame = row
+                        .convertRect_toView(row.bounds(), panel.scroll.documentView().as_deref());
+                    let clip_h = clip.bounds().size.height;
+                    let doc_h = panel
+                        .scroll
+                        .documentView()
+                        .map_or(0., |doc| doc.bounds().size.height);
+                    let max_y = (doc_h - clip_h).max(0.);
+                    let target_y = (row_frame.origin.y - (clip_h - row_frame.size.height) * 0.38)
+                        .clamp(0., max_y);
+                    let target_origin = NSPoint::new(0., target_y);
+                    if rebuilt {
+                        clip.setBoundsOrigin(target_origin);
+                    } else {
+                        motion::animate(
+                            0.32,
+                            false,
+                            move || clip.animator().setBoundsOrigin(target_origin),
+                            || {},
+                        );
+                    }
                 }
             } else {
+                for view in panel.lines_stack.arrangedSubviews().iter() {
+                    panel.lines_stack.removeArrangedSubview(&view);
+                    view.removeFromSuperview();
+                }
+                panel.line_views.borrow_mut().clear();
+                panel.rendered_key.borrow_mut().clear();
+                panel.last_active.set(None);
                 panel.lines_stack.setHidden(true);
                 panel.body.setHidden(false);
                 panel.body.setStringValue(&ns(&lines.join("\n")));
@@ -621,6 +710,13 @@ impl AppDelegate {
             panel.source.setStringValue(&ns(&state.source));
             panel.source.setHidden(state.source.trim().is_empty());
         } else {
+            for view in panel.lines_stack.arrangedSubviews().iter() {
+                panel.lines_stack.removeArrangedSubview(&view);
+                view.removeFromSuperview();
+            }
+            panel.line_views.borrow_mut().clear();
+            panel.rendered_key.borrow_mut().clear();
+            panel.last_active.set(None);
             panel.lines_stack.setHidden(true);
             panel.body.setHidden(false);
             let placeholder = match state.status.as_str() {

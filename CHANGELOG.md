@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.10.4 — 2026-12-23
+
+- Upgraded native motion with crisp ease-out curves, symmetric drawer slide-outs, command palette and suggestion transitions, staggered list entrances, and full Reduce Motion support.
+- Replaced Settings checkboxes with animated pill toggle switches featuring spring sliding knobs, press stretch, hover glow, live accent tinting, and expanding halo pulses.
+- Added smooth ambient accent color transitions across the toolbar, drawers, and Mini Player, plus clickable preset color swatches and tab crossfades in Settings → Appearance.
+- Added tactile press feedback on toolbar buttons, pop feedback on playback/save toggles, an animated Mini Player equalizer, a linear Auto-Next countdown bar, Apple Music-style synced lyrics fading and smooth scrolling, hover/slide-out deletes in Chapters & Bookmarks, and smooth CSS micro-interactions in Transcript, Playlist, Folders, and DeArrow tools.
+
 ## 0.10.3 — 2026-12-15
 
 - Click the house beside Back and Forward to go home in YouTube or Music.

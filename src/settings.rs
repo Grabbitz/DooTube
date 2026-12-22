@@ -118,19 +118,26 @@ fn readable_accent(rgb: Rgb) -> Rgb {
 }
 
 /// A fixed accent color, or `None` for the ambient one.
+const PRESET_SWATCHES: &[(&str, &str, Rgb)] = &[
+    ("cyan", "Crystal Cyan", cinema_bar::BRAND_CYAN),
+    ("cobalt", "Cobalt", (0.184, 0.420, 1.0)),
+    ("teal", "Teal", cinema_bar::TEAL),
+    ("amber", "Amber", (0.961, 0.722, 0.294)),
+    ("violet", "Violet", (0.659, 0.533, 1.)),
+    ("rose", "Rose", (1., 0.42, 0.58)),
+    ("ocean", "Ocean", (0.302, 0.62, 1.)),
+    ("lime", "Lime", (0.62, 0.902, 0.29)),
+];
+
 pub(crate) fn accent_preset() -> Option<Rgb> {
-    match choice(ACCENT) {
-        "cyan" => Some(cinema_bar::BRAND_CYAN),
-        "cobalt" => Some((0.184, 0.420, 1.0)),
-        "teal" => Some(cinema_bar::TEAL),
-        "amber" => Some((0.961, 0.722, 0.294)),
-        "violet" => Some((0.659, 0.533, 1.)),
-        "rose" => Some((1., 0.42, 0.58)),
-        "ocean" => Some((0.302, 0.62, 1.)),
-        "lime" => Some((0.62, 0.902, 0.29)),
-        "custom" => Some(readable_accent(custom_accent())),
-        _ => None,
+    let key = choice(ACCENT);
+    if key == "custom" {
+        return Some(readable_accent(custom_accent()));
     }
+    PRESET_SWATCHES
+        .iter()
+        .find(|(id, _, _)| *id == key)
+        .map(|(_, _, rgb)| *rgb)
 }
 
 const GENERAL: &[Setting] = &[
@@ -613,6 +620,7 @@ impl AppDelegate {
         let mtm = self.mtm();
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
+        tabs.setTransitionOptions(objc2_app_kit::NSViewControllerTransitionOptions::Crossfade);
         for (title, symbol, settings) in PANES {
             let controller = NSViewController::new(mtm);
             let view = self.settings_pane(settings);
@@ -649,15 +657,28 @@ impl AppDelegate {
         for setting in settings {
             let (label, control): (Retained<NSView>, Retained<NSControl>) = match setting.kind {
                 Kind::Toggle(_) => {
-                    let checkbox = unsafe {
-                        NSButton::checkboxWithTitle_target_action(
-                            &ns(setting.title),
-                            Some(target),
-                            Some(sel!(settingChanged:)),
-                            mtm,
-                        )
-                    };
-                    (NSView::new(mtm), checkbox.into_super())
+                    let switch = ui::ToggleSwitch::new(
+                        mtm,
+                        setting.title,
+                        flag(setting.key),
+                        Some(target),
+                        Some(sel!(settingChanged:)),
+                    );
+                    let title = NSButton::new(mtm);
+                    title.setBordered(false);
+                    title.setTitle(&ns(setting.title));
+                    title.setFont(Some(&NSFont::systemFontOfSize(13.)));
+                    title.setAlignment(objc2_app_kit::NSTextAlignment::Left);
+                    title.setContentTintColor(Some(&NSColor::labelColor()));
+                    title.setTranslatesAutoresizingMaskIntoConstraints(false);
+                    unsafe {
+                        title.setTarget(Some(&switch));
+                        title.setAction(Some(sel!(performClick:)));
+                    }
+                    (
+                        title.into_super().into_super(),
+                        switch.into_super().into_super(),
+                    )
                 }
                 Kind::Color => {
                     let well = NSColorWell::new(mtm);
@@ -752,10 +773,61 @@ impl AppDelegate {
                 row.addArrangedSubview(&control);
                 row.addArrangedSubview(&field);
                 cell.addArrangedSubview(&row);
+                let swatches = NSStackView::new(mtm);
+                swatches.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+                swatches.setSpacing(8.);
+                swatches.setEdgeInsets(objc2_foundation::NSEdgeInsets {
+                    top: 4.,
+                    left: 0.,
+                    bottom: 2.,
+                    right: 0.,
+                });
+                for (id, name, rgb) in PRESET_SWATCHES {
+                    let btn = NSButton::new(mtm);
+                    btn.setBordered(false);
+                    btn.setTitle(ns_string!(""));
+                    btn.setToolTip(Some(&ns(name)));
+                    btn.setAccessibilityLabel(Some(&ns(name)));
+                    btn.setIdentifier(Some(&ns(&format!("swatch:{id}"))));
+                    btn.setTranslatesAutoresizingMaskIntoConstraints(false);
+                    btn.setWantsLayer(true);
+                    if let Some(layer) = btn.layer() {
+                        layer.setCornerRadius(10.);
+                        layer.setBackgroundColor(Some(&motion::color(*rgb, 1.).CGColor()));
+                        layer.setBorderWidth(2.);
+                        layer.setBorderColor(Some(&NSColor::clearColor().CGColor()));
+                        layer.setShadowColor(Some(&motion::color(*rgb, 1.).CGColor()));
+                        layer.setShadowOffset(NSSize::new(0., 0.));
+                        layer.setShadowRadius(6.);
+                        layer.setShadowOpacity(0.);
+                    }
+                    unsafe {
+                        btn.setTarget(Some(target));
+                        btn.setAction(Some(sel!(settingSwatchClicked:)));
+                    }
+                    ui::activate(&[
+                        btn.widthAnchor().constraintEqualToConstant(20.),
+                        btn.heightAnchor().constraintEqualToConstant(20.),
+                    ]);
+                    swatches.addArrangedSubview(&btn);
+                    self.ivars()
+                        .settings_controls
+                        .borrow_mut()
+                        .push((id, btn.into_super()));
+                }
+                cell.addArrangedSubview(&swatches);
                 self.ivars()
                     .settings_controls
                     .borrow_mut()
                     .push((setting.key, field.into_super()));
+            } else if matches!(setting.kind, Kind::Toggle(_)) {
+                let row = NSStackView::new(mtm);
+                row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+                row.setAlignment(objc2_app_kit::NSLayoutAttribute::CenterY);
+                row.setSpacing(10.);
+                row.addArrangedSubview(&control);
+                row.addArrangedSubview(&label);
+                cell.addArrangedSubview(&row);
             } else {
                 cell.addArrangedSubview(&control);
             }
@@ -775,9 +847,9 @@ impl AppDelegate {
                     setting.detail.to_owned()
                 };
                 let detail = secondary(mtm, &detail_text);
-                // Lines up under the checkbox's title rather than its box.
+                // Lines up under the switch's title label rather than the pill itself.
                 let indent = if matches!(setting.kind, Kind::Toggle(_)) {
-                    20.
+                    ui::TOGGLE_WIDTH + 10.
                 } else {
                     2.
                 };
@@ -791,7 +863,12 @@ impl AppDelegate {
                 row.addArrangedSubview(&detail);
                 cell.addArrangedSubview(&row);
             }
-            rows.push(NSArray::from_retained_slice(&[label, cell.into_super()]));
+            let lead = if matches!(setting.kind, Kind::Toggle(_)) {
+                NSView::new(mtm)
+            } else {
+                label
+            };
+            rows.push(NSArray::from_retained_slice(&[lead, cell.into_super()]));
         }
         let grid = NSGridView::gridViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
         grid.setRowSpacing(14.);
@@ -819,7 +896,24 @@ impl AppDelegate {
 
     /// Shows every control's current value (menus may have changed some).
     pub(crate) fn refresh_settings(&self) {
+        let active_accent = choice(ACCENT);
         for (key, control) in self.ivars().settings_controls.borrow().iter() {
+            if let Some(ident) = control.identifier().map(|s| s.to_string())
+                && let Some(swatch_id) = ident.strip_prefix("swatch:")
+            {
+                let selected = swatch_id == active_accent;
+                let border = if selected {
+                    NSColor::whiteColor()
+                } else {
+                    NSColor::clearColor()
+                };
+                motion::border_transition(control, &border, 0.2);
+                if let Some(layer) = control.layer() {
+                    layer.setBorderColor(Some(&border.CGColor()));
+                    layer.setShadowOpacity(if selected { 0.7 } else { 0. });
+                }
+                continue;
+            }
             if let Some(well) = control.downcast_ref::<NSColorWell>() {
                 let color = motion::color(custom_accent(), 1.);
                 if well.color() != color {
@@ -856,8 +950,26 @@ impl AppDelegate {
                 } else {
                     NSControlStateValueOff
                 });
+                ui::sync_toggle_accent(control);
             }
         }
+    }
+
+    /// A preset color swatch was clicked in Settings → Appearance.
+    pub(crate) fn setting_swatch_clicked(&self, control: &NSControl) {
+        let Some(ident) = control.identifier().map(|id| id.to_string()) else {
+            return;
+        };
+        let Some(swatch_id) = ident.strip_prefix("swatch:") else {
+            return;
+        };
+        motion::pop(control);
+        unsafe {
+            NSUserDefaults::standardUserDefaults()
+                .setObject_forKey(Some(&ns(swatch_id)), &ns(ACCENT));
+        }
+        self.apply_setting(ACCENT);
+        self.refresh_settings();
     }
 
     /// A control in the Settings window changed: save it, then apply it.

@@ -14,6 +14,21 @@
     const modifiedTitles = new Set();
     const modifiedImages = new Set();
     let flushTimer = null;
+    const style = document.createElement?.('style');
+    if (style) {
+      style.textContent = `
+        @keyframes dt-dearrow-fade { from { opacity: 0.35; } to { opacity: 1; } }
+        .dt-dearrow-swap { animation: dt-dearrow-fade 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+        @media (prefers-reduced-motion: reduce) { .dt-dearrow-swap { animation-duration: 0.01ms !important; } }
+      `;
+      document.head?.append(style);
+    }
+    function pulseSwap(el) {
+      if (!el?.classList) return;
+      el.classList.remove('dt-dearrow-swap');
+      void el.offsetWidth;
+      el.classList.add('dt-dearrow-swap');
+    }
 
     function extractVideoId(href) {
       if (!href) return null;
@@ -46,7 +61,10 @@
         el.setAttribute('data-dt-dearrow-orig-title', el.textContent || '');
       }
       el.setAttribute('data-dt-dearrow-id', id);
-      if (el.textContent !== title) el.textContent = title;
+      if (el.textContent !== title) {
+        el.textContent = title;
+        pulseSwap(el);
+      }
       modifiedTitles.add(el);
     }
 
@@ -78,7 +96,10 @@
           restoreImage(img);
         }, { signal });
       }
-      if (img.src !== thumbUrl) img.src = thumbUrl;
+      if (img.src !== thumbUrl) {
+        img.src = thumbUrl;
+        pulseSwap(img);
+      }
       modifiedImages.add(img);
     }
 
@@ -190,6 +211,7 @@
       for (const img of [...modifiedImages]) restoreImage(img);
       modifiedTitles.clear();
       modifiedImages.clear();
+      style?.remove();
     };
     signal.addEventListener('abort', cleanup, { once: true });
     return cleanup;

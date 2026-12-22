@@ -353,30 +353,31 @@ impl AppDelegate {
         if visible && !was_visible {
             // Springs in from the right edge while the scrim fades up.
             for view in [panel as &NSView, scrim] {
+                motion::reset(view);
                 view.setAlphaValue(1.);
                 view.setHidden(false);
             }
-            motion::spring_in(panel, 56., 0.);
-            motion::fade_in(scrim, 0.2);
+            motion::spring_in(panel, 44., 0.);
+            motion::fade_in(scrim, 0.18);
         } else if !visible && was_visible {
             let (panel, scrim, this) = (panel.clone(), scrim.clone(), self.retain());
-            let (fading_panel, fading_scrim) = (panel.clone(), scrim.clone());
+            let (done_panel, done_scrim) = (panel.clone(), scrim.clone());
+            motion::slide_out(panel.as_ref(), 28., 0., 0.14, move || {
+                if !this.ivars().queue_open.get() {
+                    done_panel.setHidden(true);
+                    done_scrim.setHidden(true);
+                }
+                motion::reset(done_panel.as_ref());
+                done_panel.setAlphaValue(1.);
+                done_scrim.setAlphaValue(1.);
+            });
             motion::animate(
-                0.16,
+                0.14,
                 false,
                 move || {
-                    fading_panel.animator().setAlphaValue(0.);
-                    fading_scrim.animator().setAlphaValue(0.);
+                    scrim.animator().setAlphaValue(0.);
                 },
-                move || {
-                    // Reopened while fading: leave it shown.
-                    if !this.ivars().queue_open.get() {
-                        panel.setHidden(true);
-                        scrim.setHidden(true);
-                    }
-                    panel.setAlphaValue(1.);
-                    scrim.setAlphaValue(1.);
-                },
+                || {},
             );
         }
         if visible {

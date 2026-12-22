@@ -1,6 +1,6 @@
 cask "dootube" do
-  version "0.10.3"
-  sha256 "cd9985bb6490c1066f14f43fdee175fd9443ad8eb50be48f791a0067ccbc1533"
+  version "0.10.4"
+  sha256 "88fa4cb09358dd8d142e3fd44bf753f7df61d48235d8b71a0c144485e6065734"
 
   url "https://github.com/Grabbitz/DooTube/releases/download/v#{version}/DooTube.dmg"
   name "DooTube"

@@ -1,7 +1,7 @@
 //! Search suggestions: a dropdown under the bar's search field, filled as the user types.
 
 use super::*;
-use objc2_app_kit::{NSCellImagePosition, NSTextAlignment};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSCellImagePosition, NSTextAlignment};
 
 const MAX_ROWS: usize = 8;
 const ROW_HEIGHT: f64 = 30.;
@@ -12,6 +12,7 @@ pub(crate) struct Suggestions {
     rows: RefCell<Vec<Retained<NSBox>>>,
     items: RefCell<Vec<String>>,
     selected: Cell<Option<usize>>,
+    open: Cell<bool>,
     /// What the user typed; shown again when arrowing back above the list.
     typed: RefCell<String>,
 }
@@ -57,22 +58,43 @@ impl Suggestions {
             rows: RefCell::new(Vec::new()),
             items: RefCell::new(Vec::new()),
             selected: Cell::new(None),
+            open: Cell::new(false),
             typed: RefCell::new(String::new()),
         }
     }
 
     pub fn is_visible(&self) -> bool {
-        !self.root.isHidden()
+        self.open.get()
     }
 
     pub fn hide(&self) {
-        self.root.setHidden(true);
+        if !self.open.replace(false) {
+            self.root.setHidden(true);
+            self.selected.set(None);
+            return;
+        }
         self.selected.set(None);
+        let root = self.root.clone();
+        let fading = root.clone();
+        motion::animate(
+            0.12,
+            false,
+            move || fading.animator().setAlphaValue(0.),
+            move || {
+                if root.alphaValue() == 0. {
+                    root.setHidden(true);
+                }
+                root.setAlphaValue(1.);
+            },
+        );
     }
 
     fn select(&self, row: Option<usize>) {
-        self.selected.set(row);
+        let previous = self.selected.replace(row);
         for (index, view) in self.rows.borrow().iter().enumerate() {
+            if previous != row && (row == Some(index) || previous == Some(index)) {
+                motion::fill_transition(view, 0.12);
+            }
             let fill = if row == Some(index) {
                 NSColor::colorWithWhite_alpha(1., 0.1)
             } else {
@@ -151,7 +173,17 @@ impl AppDelegate {
             rows.push(row);
         }
         *list.rows.borrow_mut() = rows;
-        list.root.setHidden(items.is_empty());
+        let show = !items.is_empty();
+        let was_open = list.open.replace(show);
+        if show {
+            list.root.setAlphaValue(1.);
+            list.root.setHidden(false);
+            if !was_open {
+                motion::scale_in(&list.root, 0.98, 0., 6.);
+            }
+        } else {
+            list.root.setHidden(true);
+        }
         *list.items.borrow_mut() = items;
         list.select(None);
     }

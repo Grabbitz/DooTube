@@ -69,6 +69,7 @@ fn search_border(view: &NSBox, focused: bool) {
     } else {
         hairline_color()
     };
+    crate::motion::border_transition(view, &color, 0.18);
     view.setBorderColor(&color);
 }
 
@@ -443,7 +444,12 @@ impl CinemaBar {
         activate(&constraints);
         if animated && self.switch.window().is_some() {
             let switch = self.switch.clone();
-            crate::motion::animate(0.24, false, move || switch.layoutSubtreeIfNeeded(), || {});
+            crate::motion::animate(0.26, false, move || switch.layoutSubtreeIfNeeded(), || {});
+            crate::motion::pop(if youtube_on {
+                &self.youtube
+            } else {
+                &self.music
+            });
         }
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
@@ -465,10 +471,18 @@ impl CinemaBar {
         self.search.setToolTip(Some(&placeholder));
     }
 
-    /// Updates the selection, playback bars, and focused search outline.
+    /// Updates the selection, playback bars, and focused search outline with a smooth color melt.
     pub fn set_accent(&self, rgb: (f64, f64, f64)) {
         ACCENT.with(|accent| accent.set(rgb));
         let fill = accent_alpha(0.07);
+        for surface in [
+            self.search_frame.as_ref() as &NSView,
+            self.action_group.as_ref(),
+            self.divider.as_ref(),
+            self.indicator.as_ref(),
+        ] {
+            crate::motion::fill_transition(surface, 0.38);
+        }
         self.search_frame.setFillColor(&fill);
         self.action_group.setFillColor(&fill);
         self.divider.setFillColor(&hairline_color());
@@ -476,19 +490,23 @@ impl CinemaBar {
         search_border(&self.search_frame, self.search.currentEditor().is_some());
         self.indicator.setFillColor(&accent_alpha(0.15));
         for bar in &self.bars {
+            crate::motion::fill_transition(bar, 0.38);
             bar.setFillColor(&accent_alpha(0.95));
         }
         self.set_audio_only(self.audio_only_on.get());
     }
 
     pub fn set_audio_only(&self, active: bool) {
-        self.audio_only_on.set(active);
+        let changed = self.audio_only_on.replace(active) != active;
         let color = if active {
             accent_alpha(0.95)
         } else {
             icon_color()
         };
         self.audio_only.setContentTintColor(Some(&color));
+        if changed && active {
+            crate::motion::pop(&self.audio_only);
+        }
     }
 
     fn sync_tool_pills(&self) {
@@ -532,11 +550,15 @@ impl CinemaBar {
             Some(false) => ("plus.circle", "Save video", icon_color()),
             None => ("plus.circle", "Save unavailable", icon_color()),
         };
+        let newly_saved = self.save.isEnabled() && saved == Some(true);
         self.save.setImage(symbol(name, tip).as_deref());
         self.save.setToolTip(Some(&ns(tip)));
         self.save.setAccessibilityLabel(Some(&ns(tip)));
         self.save.setEnabled(saved == Some(false));
         self.save.setContentTintColor(Some(&color));
+        if newly_saved {
+            crate::motion::pop(&self.save);
+        }
     }
 
     pub fn set_account(&self, name: &str, image: Option<&NSImage>) {
@@ -687,12 +709,15 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             if !any_disabled_button(self) {
+                crate::motion::fill_transition(self, 0.14);
                 self.setFillColor(&accent_alpha(0.13));
+                crate::motion::press_scale(self, 0.96, 0.18);
             }
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
+            crate::motion::fill_transition(self, 0.16);
             self.setFillColor(&NSColor::clearColor());
         }
     }
@@ -745,8 +770,34 @@ impl FocusSearchField {
     }
 }
 
+define_class!(
+    /// Toolbar icon button with crisp tactile press feedback on click.
+    #[unsafe(super(NSButton, NSControl, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct PressButton;
+
+    impl PressButton {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if self.isEnabled() {
+                crate::motion::press_scale(self, 0.86, 0.16);
+            }
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            if self.isEnabled() {
+                crate::motion::pop(self);
+            }
+        }
+    }
+);
+
+impl PressButton {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
 fn icon_button(mtm: MainThreadMarker, name: &str, description: &str) -> Retained<NSButton> {
-    let button = NSButton::new(mtm);
+    let button = PressButton::new(mtm).into_super();
     button.setBordered(false);
     button.setTitle(&ns(""));
     button.setImage(symbol(name, description).as_deref());

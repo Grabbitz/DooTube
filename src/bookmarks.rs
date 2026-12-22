@@ -101,6 +101,51 @@ struct PageContext {
     transcript: Vec<TranscriptLine>,
 }
 
+const BOOKMARK_DELETE_ID: &str = "dootube.bookmark-delete";
+
+define_class!(
+    /// Bookmark/chapter row that illuminates on hover and slides its delete button in.
+    #[unsafe(super(NSBox, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct BookmarkHoverRow;
+
+    impl BookmarkHoverRow {
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            motion::fill_transition(self, 0.14);
+            self.setFillColor(&cinema_bar::accent_alpha(0.11));
+            self.setBorderColor(&cinema_bar::accent_alpha(0.32));
+            self.toggle_delete(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            motion::fill_transition(self, 0.16);
+            self.setFillColor(&NSColor::colorWithWhite_alpha(1., 0.04));
+            self.setBorderColor(&cinema_bar::hairline_color());
+            self.toggle_delete(false);
+        }
+    }
+);
+
+impl BookmarkHoverRow {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+
+    fn toggle_delete(&self, shown: bool) {
+        use objc2_app_kit::NSUserInterfaceItemIdentification;
+        for view in self.subviews().iter() {
+            if view
+                .identifier()
+                .is_some_and(|id| id.to_string() == BOOKMARK_DELETE_ID)
+            {
+                motion::reveal_action(&view, shown);
+            }
+        }
+    }
+}
+
 pub(crate) struct BookmarksPanel {
     pub scrim: Retained<NSBox>,
     pub drawer: Retained<NSBox>,
@@ -667,33 +712,44 @@ impl AppDelegate {
         }
         panel.open.set(visible);
         if visible {
-            panel.scrim.setHidden(false);
-            panel.drawer.setHidden(false);
+            for view in [panel.scrim.as_ref() as &NSView, panel.drawer.as_ref()] {
+                motion::reset(view);
+                view.setAlphaValue(1.);
+                view.setHidden(false);
+            }
             motion::fade_in(&panel.scrim, 0.18);
-            motion::spring_in(&panel.drawer, 16., 0.);
+            motion::spring_in(&panel.drawer, 36., 0.);
             self.refresh_bookmarks_panel();
+            let rows: Vec<Retained<NSView>> = panel
+                .list
+                .arrangedSubviews()
+                .iter()
+                .map(|view| view.retain())
+                .collect();
+            motion::stagger_in(&rows, 10., 0., 0.022);
             self.fetch_video_context_for_panel();
         } else {
             let scrim = panel.scrim.clone();
             let drawer = panel.drawer.clone();
             let fading_scrim = scrim.clone();
-            let fading_drawer = drawer.clone();
+            let done_drawer = drawer.clone();
             let this = self.retain();
+            motion::slide_out(drawer.as_ref(), 24., 0., 0.14, move || {
+                if !this.bookmarks_visible() {
+                    scrim.setHidden(true);
+                    done_drawer.setHidden(true);
+                }
+                motion::reset(done_drawer.as_ref());
+                scrim.setAlphaValue(1.);
+                done_drawer.setAlphaValue(1.);
+            });
             motion::animate(
-                0.18,
+                0.14,
                 false,
                 move || {
                     fading_scrim.animator().setAlphaValue(0.);
-                    fading_drawer.animator().setAlphaValue(0.);
                 },
-                move || {
-                    if !this.bookmarks_visible() {
-                        scrim.setHidden(true);
-                        drawer.setHidden(true);
-                    }
-                    scrim.setAlphaValue(1.);
-                    drawer.setAlphaValue(1.);
-                },
+                || {},
             );
         }
     }
@@ -837,7 +893,28 @@ impl AppDelegate {
         open_url: Option<&str>,
     ) -> Retained<NSBox> {
         let mtm = self.mtm();
-        let row = ui::surface(mtm, 10., &NSColor::colorWithWhite_alpha(1., 0.04));
+        let row = BookmarkHoverRow::new(mtm);
+        row.setBoxType(NSBoxType::Custom);
+        row.setTitlePosition(NSTitlePosition::NoTitle);
+        row.setCornerRadius(10.);
+        row.setBorderWidth(1.);
+        row.setBorderColor(&cinema_bar::hairline_color());
+        row.setFillColor(&NSColor::colorWithWhite_alpha(1., 0.04));
+        row.setContentViewMargins(NSSize::new(0., 0.));
+        row.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let area = unsafe {
+            objc2_app_kit::NSTrackingArea::initWithRect_options_owner_userInfo(
+                objc2_app_kit::NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                objc2_app_kit::NSTrackingAreaOptions::MouseEnteredAndExited
+                    | objc2_app_kit::NSTrackingAreaOptions::ActiveInKeyWindow
+                    | objc2_app_kit::NSTrackingAreaOptions::InVisibleRect,
+                Some(&row),
+                None,
+            )
+        };
+        row.addTrackingArea(&area);
+        let row = row.into_super();
         let badge = NSTextField::labelWithString(&ns(time), mtm);
         badge.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
             11.,
@@ -879,6 +956,8 @@ impl AppDelegate {
             del.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
             del.setToolTip(Some(ns_string!("Delete bookmark")));
             del.setTag(idx as NSInteger);
+            del.setIdentifier(Some(ns_string!(BOOKMARK_DELETE_ID)));
+            del.setAlphaValue(0.);
             del.setTranslatesAutoresizingMaskIntoConstraints(false);
             unsafe {
                 del.setTarget(Some(self));
@@ -959,6 +1038,21 @@ impl AppDelegate {
         let Ok(index) = usize::try_from(sender.tag()) else {
             return;
         };
+        if !sender.isEnabled() {
+            return;
+        }
+        sender.setEnabled(false);
+        let row = unsafe { sender.superview() };
+        if let Some(row) = row {
+            let this = self.retain();
+            motion::slide_out(&row, -20., 0., 0.16, move || {
+                if remove_at(index) {
+                    this.refresh_bookmarks_panel();
+                    this.show_notice("Bookmark removed.");
+                }
+            });
+            return;
+        }
         if remove_at(index) {
             self.refresh_bookmarks_panel();
             self.show_notice("Bookmark removed.");
