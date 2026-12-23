@@ -71,6 +71,7 @@ impl AppDelegate {
         scrim.setTitlePosition(NSTitlePosition::NoTitle);
         scrim.setBorderWidth(0.);
         scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
+        scrim.setCornerRadius(window::PAGE_RADIUS);
         scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
         let dismiss = NSButton::new(mtm);
         dismiss.setTitle(ns_string!(""));
@@ -83,7 +84,7 @@ impl AppDelegate {
         scrim.addSubview(&dismiss);
         content.addSubview(&scrim);
 
-        let drawer = ui::surface(mtm, 18., &cinema_bar::raised_color());
+        let drawer = ui::floating(mtm, 18.);
         let heading = NSTextField::labelWithString(ns_string!("Lyrics"), mtm);
         heading.setFont(Some(&NSFont::systemFontOfSize_weight(18., unsafe {
             NSFontWeightSemibold

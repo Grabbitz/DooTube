@@ -134,7 +134,7 @@ impl AppDelegate {
         }
         scrim.addSubview(&dismiss);
 
-        let card = ui::surface(mtm, 18., &cinema_bar::raised_color());
+        let card = ui::floating(mtm, 18.);
         card.setBorderColor(&cinema_bar::accent_alpha(0.4));
         let glyph = NSImageView::new(mtm);
         glyph.setImage(ui::symbol("sparkle.magnifyingglass", "Find").as_deref());

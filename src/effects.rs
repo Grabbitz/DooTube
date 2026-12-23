@@ -94,6 +94,8 @@ impl AppDelegate {
                 self.reload_sidebar();
             }
         }
+        self.tint_frame();
+        ui::tint_floating();
         let border = motion::color(rgb, 0.38);
         if let Some(panel) = ivars.queue_panel.get() {
             motion::border_transition(panel, &border, 0.38);
@@ -110,6 +112,17 @@ impl AppDelegate {
         self.tint_mini_player(rgb);
         for (_, control) in ivars.settings_controls.borrow().iter() {
             ui::sync_toggle_accent(control);
+        }
+    }
+
+    /// Washes the frame around the page with the accent, strongest behind the traffic lights.
+    pub(crate) fn tint_frame(&self) {
+        if let Some(backdrop) = self.ivars().backdrop.get() {
+            let colors = [0.26, 0.07].map(|alpha| cinema_bar::accent_alpha(alpha).CGColor());
+            let colors: Vec<&AnyObject> = colors.iter().map(|color| (**color).as_ref()).collect();
+            motion::layers(motion::SLIDE, || unsafe {
+                backdrop.setColors(Some(&NSArray::from_slice(&colors)));
+            });
         }
     }
 
@@ -131,6 +144,8 @@ impl AppDelegate {
         ) else {
             return;
         };
+        // A hidden bar comes down to catch the video.
+        self.peek_toolbar(1.4);
         let start = container.convertRect_toView(container.bounds(), Some(&content));
         let button = bar
             .queue

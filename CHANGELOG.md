@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Hide the toolbar with ⌥⌘T, its first button, or Settings → Appearance, and the page fills the window. Point at the window's top edge, or press ⌘L, and the toolbar floats down over the page; it leaves when the pointer does. Saving a video brings it down for a moment too.
+- The page is now a rounded card in a frame tinted with your accent, which follows the video with the Ambient accent.
+- Drawers, the command palette, search suggestions, notices and the floating toolbar are Liquid Glass on macOS 26 and later, tinted with your accent. Earlier versions keep solid panels, which now follow the accent too. Search suggestions use brighter text.
+- ⌘L outlines the search field again.
+- Settings switches now move when clicked: in 0.10.4 a click jumped straight to the new position. The knob slides across, spreads your accent along the track and draws a tick, and a quick second click turns it around mid-slide. The glow and halo are gone.
+- Toolbar buttons sink while held and rise when released, and light sweeps across them under the pointer. The headphones stay lit while Audio-Only is on, and the YouTube/Music highlight slides more smoothly.
+
 ## 0.10.4 — 2026-12-23
 
 - Upgraded native motion with crisp ease-out curves, symmetric drawer slide-outs, command palette and suggestion transitions, staggered list entrances, and full Reduce Motion support.

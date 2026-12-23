@@ -1,7 +1,11 @@
 //! Window construction.
 
 use super::*;
-use objc2_app_kit::NSAnimatablePropertyContainer;
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSTrackingArea, NSTrackingAreaOptions};
+use objc2_quartz_core::CAAutoresizingMask;
+
+/// Corners of the page card, and of the dimming a drawer lays over it.
+pub(crate) const PAGE_RADIUS: f64 = 12.;
 
 impl AppDelegate {
     pub(crate) fn build_window(&self) {
@@ -55,20 +59,44 @@ impl AppDelegate {
             auto_next.cancel.setTarget(Some(self));
             auto_next.cancel.setAction(Some(sel!(cancelAutoNext:)));
         }
-        let backdrop = NSBox::new(mtm);
-        backdrop.setBoxType(NSBoxType::Custom);
-        backdrop.setTitlePosition(NSTitlePosition::NoTitle);
-        backdrop.setBorderWidth(0.);
+        content.setWantsLayer(true);
+        let backdrop = CAGradientLayer::new();
         backdrop.setFrame(content.bounds());
         backdrop.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
+            CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
         );
-        content.addSubview(&backdrop);
+        backdrop.setStartPoint(NSPoint::new(0., 1.));
+        backdrop.setEndPoint(NSPoint::new(0.6, 0.));
+        if let Some(layer) = content.layer() {
+            layer.addSublayer(&backdrop);
+        }
+        // Calls a hidden toolbar; the page starts below it, so it never covers a control.
+        let edge = NSView::new(mtm);
+        edge.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                NSTrackingAreaOptions::MouseEnteredAndExited
+                    | NSTrackingAreaOptions::ActiveInKeyWindow
+                    | NSTrackingAreaOptions::InVisibleRect,
+                Some(self),
+                None,
+            )
+        };
+        edge.addTrackingArea(&area);
+        content.addSubview(&edge);
+        // The page is a rounded card inside the tinted frame.
         let container = NSView::new(mtm);
         container.setTranslatesAutoresizingMaskIntoConstraints(false);
+        container.setWantsLayer(true);
+        if let Some(layer) = container.layer() {
+            layer.setCornerRadius(PAGE_RADIUS);
+            layer.setMasksToBounds(true);
+        }
         let bar = cinema_bar::CinemaBar::new(mtm);
         for (button, action) in [
+            (&bar.hide, sel!(toggleToolbar:)),
             (&bar.back, sel!(goBack:)),
             (&bar.forward, sel!(goForward:)),
             (&bar.home, sel!(goHome:)),
@@ -93,14 +121,26 @@ impl AppDelegate {
             bar.search.setTarget(Some(self));
             bar.search.setAction(Some(sel!(searchSubmitted:)));
         }
-        content.addSubview(&bar.root);
         let safe = content.safeAreaLayoutGuide();
         content.addSubview(&container);
+        content.addSubview(&bar.root);
+        // The bar shares the (empty, unified) toolbar row with the traffic lights.
+        let tops = [&bar.root, &container as &NSView].map(|view| {
+            view.topAnchor()
+                .constraintEqualToAnchor(&content.topAnchor())
+        });
+        tops[1].setConstant(cinema_bar::HEIGHT);
+        ui::activate(&tops);
+        let _ = self.ivars().toolbar_tops.set(tops);
         ui::activate(&[
-            // The bar shares the (empty, unified) toolbar row with the traffic lights.
-            bar.root
-                .topAnchor()
+            edge.topAnchor()
                 .constraintEqualToAnchor(&content.topAnchor()),
+            edge.leadingAnchor()
+                .constraintEqualToAnchor(&content.leadingAnchor()),
+            edge.trailingAnchor()
+                .constraintEqualToAnchor(&content.trailingAnchor()),
+            edge.heightAnchor()
+                .constraintEqualToConstant(toolbar::FRAME),
             bar.root
                 .leadingAnchor()
                 .constraintEqualToAnchor(&content.leadingAnchor()),
@@ -108,17 +148,14 @@ impl AppDelegate {
                 .trailingAnchor()
                 .constraintEqualToAnchor(&content.trailingAnchor()),
             container
-                .topAnchor()
-                .constraintEqualToAnchor(&bar.root.bottomAnchor()),
-            container
                 .leadingAnchor()
-                .constraintEqualToAnchor(&content.leadingAnchor()),
+                .constraintEqualToAnchor_constant(&content.leadingAnchor(), toolbar::FRAME),
             container
                 .trailingAnchor()
-                .constraintEqualToAnchor(&content.trailingAnchor()),
+                .constraintEqualToAnchor_constant(&content.trailingAnchor(), -toolbar::FRAME),
             container
                 .bottomAnchor()
-                .constraintEqualToAnchor(&content.bottomAnchor()),
+                .constraintEqualToAnchor_constant(&content.bottomAnchor(), -toolbar::FRAME),
         ]);
         for pane in &panes {
             pane.web.setFrame(container.bounds());
@@ -157,6 +194,7 @@ impl AppDelegate {
         scrim.setTitlePosition(NSTitlePosition::NoTitle);
         scrim.setBorderWidth(0.);
         scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
+        scrim.setCornerRadius(PAGE_RADIUS);
         scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
         let dismiss = NSButton::new(mtm);
         dismiss.setTitle(ns_string!(""));
@@ -170,7 +208,7 @@ impl AppDelegate {
         content.addSubview(&scrim);
 
         // A floating panel, inset from the window edge, rather than a full-height drawer.
-        let drawer = ui::surface(mtm, 18., &cinema_bar::raised_color());
+        let drawer = ui::floating(mtm, 18.);
         let title = NSTextField::labelWithString(ns_string!("Up Next"), mtm);
         title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         title.setFont(Some(&NSFont::systemFontOfSize_weight(20., unsafe {
@@ -309,6 +347,8 @@ impl AppDelegate {
 
         let ivars = self.ivars();
         ivars.window.set(window.clone()).ok();
+        self.tint_frame();
+        self.apply_toolbar_hidden();
         ivars.panes.set(panes).ok();
         ivars.placeholder.set(placeholder).ok();
         ivars.notice.set(notice).ok();
@@ -385,8 +425,12 @@ impl AppDelegate {
                 window.makeFirstResponder(Some(table));
             }
         } else if was_visible {
-            if let (Some(window), Some(bar)) = (ivars.window.get(), ivars.bar.get()) {
+            if let (Some(window), Some(bar)) = (ivars.window.get(), ivars.bar.get())
+                && !self.toolbar_tucked()
+            {
                 window.makeFirstResponder(Some(&bar.queue));
+            } else if let (Some(window), Some(pane)) = (ivars.window.get(), self.active()) {
+                window.makeFirstResponder(Some(&pane.web));
             }
         }
     }
@@ -449,7 +493,7 @@ impl AppDelegate {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(220., 700.));
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), frame);
         table.setStyle(NSTableViewStyle::FullWidth);
-        table.setBackgroundColor(&cinema_bar::raised_color());
+        table.setBackgroundColor(&NSColor::clearColor());
         table.setRowHeight(56.);
         table.setHeaderView(None);
         table.setFloatsGroupRows(false);
@@ -710,6 +754,10 @@ impl AppDelegate {
                     control_command,
                 )),
                 Some(mine("Focus Mode", sel!(toggleFocus:), "F")),
+                Some(with_mods(
+                    mine("Hide Toolbar", sel!(toggleToolbar:), "t"),
+                    option_command_early,
+                )),
                 None,
                 Some(with_mods(
                     item("Enter Full Screen", sel!(toggleFullScreen:), "f"),

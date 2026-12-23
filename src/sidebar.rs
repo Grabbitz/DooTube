@@ -342,6 +342,8 @@ impl AppDelegate {
             self.with_state(|_| ()).is_some()
         } else if action == sel!(toggleMusicMenuBar:) {
             check(status_item::music_menu_bar_enabled())
+        } else if action == sel!(toggleToolbar:) {
+            check(settings::flag(settings::TOOLBAR_HIDDEN))
         } else if action == sel!(toggleQueue:) {
             check(self.ivars().queue_open.get())
         } else if action == sel!(toggleBookmarksDrawer:) {

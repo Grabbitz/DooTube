@@ -20,7 +20,7 @@ pub(crate) struct Suggestions {
 impl Suggestions {
     /// Lays the (hidden) dropdown over `content`, just under `search` and as wide as it.
     pub fn new(mtm: MainThreadMarker, content: &NSView, search: &NSView) -> Self {
-        let root = ui::surface(mtm, 14., &cinema_bar::raised_color());
+        let root = ui::floating(mtm, 14.);
         root.setHidden(true);
         let stack = NSStackView::new(mtm);
         stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -148,7 +148,7 @@ impl AppDelegate {
             button.setAlignment(NSTextAlignment::Left);
             button.setImage(ui::symbol("magnifyingglass", "Search").as_deref());
             button.setImagePosition(NSCellImagePosition::ImageLeading);
-            button.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+            button.setContentTintColor(Some(&NSColor::labelColor()));
             // Clicking must not take focus from the search field.
             button.setRefusesFirstResponder(true);
             button.setTag(index as NSInteger);

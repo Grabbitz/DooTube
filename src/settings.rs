@@ -22,6 +22,7 @@ pub(crate) const AUTO_NEXT_SECONDS: &str = "AutoNextSeconds";
 pub(crate) const BACKGROUND: &str = "KeepPlayingInBackground";
 pub(crate) const ACCENT: &str = "Accent";
 const CUSTOM_ACCENT: &str = "CustomAccent";
+pub(crate) const TOOLBAR_HIDDEN: &str = "ToolbarHidden";
 const TOOLBAR_SPACING: &str = "ToolbarSpacing";
 const TOOLBAR_NAVIGATION: &str = "ToolbarShowNavigation";
 const TOOLBAR_VIDEO_ACTIONS: &str = "ToolbarShowVideoActions";
@@ -251,6 +252,12 @@ const APPEARANCE: &[Setting] = &[
         title: "Custom color",
         detail: "Pick a color or enter #RRGGBB and press Return. Dark colors are lightened for contrast.",
         kind: Kind::Color,
+    },
+    Setting {
+        key: TOOLBAR_HIDDEN,
+        title: "Hide the toolbar",
+        detail: "The page fills the window. Point at the top edge or press ⌘L to call the toolbar (⌥⌘T).",
+        kind: Kind::Toggle(false),
     },
     Setting {
         key: TOOLBAR_SPACING,
@@ -543,13 +550,16 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
         .get("ToolbarShowHome")
         .is_some_and(serde_json::Value::is_boolean);
     let missing_color = !map.contains_key(CUSTOM_ACCENT);
-    if map.len() + usize::from(missing_color)
+    // Backups from before the toolbar could hide leave it as it is.
+    let missing_hidden = !map.contains_key(TOOLBAR_HIDDEN);
+    if map.len() + usize::from(missing_color) + usize::from(missing_hidden)
         != GENERAL.len() + PLAYBACK.len() + APPEARANCE.len() + usize::from(legacy_home)
     {
         return Err("Incomplete native settings".into());
     }
     for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
         let valid = match setting.kind {
+            Kind::Toggle(_) if missing_hidden && setting.key == TOOLBAR_HIDDEN => true,
             Kind::Toggle(_) => map
                 .get(setting.key)
                 .is_some_and(serde_json::Value::is_boolean),
@@ -591,7 +601,10 @@ impl AppDelegate {
         }
         for setting in GENERAL.iter().chain(PLAYBACK).chain(APPEARANCE) {
             match setting.kind {
-                Kind::Toggle(_) => set_flag(setting.key, value[setting.key].as_bool().unwrap()),
+                Kind::Toggle(_) => match value[setting.key].as_bool() {
+                    Some(on) => set_flag(setting.key, on),
+                    None => continue,
+                },
                 Kind::Choice(_) => set_choice(setting.key, value[setting.key].as_str().unwrap()),
                 Kind::Color | Kind::Text(_) | Kind::Button(_) => continue,
             }
@@ -1113,6 +1126,7 @@ impl AppDelegate {
             | TOOLBAR_VIDEO_ACTIONS
             | TOOLBAR_TOOLS
             | TOOLBAR_QUEUE_COUNT => self.apply_toolbar_appearance(),
+            TOOLBAR_HIDDEN => self.apply_toolbar_hidden(),
             REDUCE_MOTION => self.apply_reduced_motion(),
             GLOBAL_KEYS => self.update_global_shortcuts(),
             AUTO_NEXT if !flag(AUTO_NEXT) => self.cancel_auto_next(),
@@ -1209,6 +1223,11 @@ mod tests {
         backup["ToolbarShowHome"] = serde_json::json!("true");
         assert!(validate_native(&backup).is_err());
         backup.as_object_mut().unwrap().remove("ToolbarShowHome");
+        backup.as_object_mut().unwrap().remove(TOOLBAR_HIDDEN);
+        assert!(validate_native(&backup).is_ok());
+        backup[TOOLBAR_HIDDEN] = serde_json::json!("true");
+        assert!(validate_native(&backup).is_err());
+        backup.as_object_mut().unwrap().remove(TOOLBAR_HIDDEN);
         backup[QUALITY] = serde_json::json!("not-a-quality");
         assert!(validate_native(&backup).is_err());
         backup.as_object_mut().unwrap().remove(QUALITY);

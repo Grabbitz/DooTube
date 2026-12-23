@@ -5,20 +5,28 @@ use objc2::{
     runtime::{AnyObject, Bool, Sel},
 };
 use objc2_app_kit::{
-    NSAccessibility, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor, NSCompositingOperation,
-    NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageScaling,
-    NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraint,
-    NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem, NSStackView,
-    NSTableCellView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSAutoresizingMaskOptions, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor,
+    NSCompositingOperation, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView,
+    NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
+    NSLayoutConstraint, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem,
+    NSStackView, NSTableCellView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString,
 };
-use objc2_quartz_core::CAMediaTiming;
-use std::cell::Cell;
+use objc2_quartz_core::{CALayer, CAMediaTiming, CAShapeLayer, kCALineCapRound, kCALineJoinRound};
+use std::cell::{Cell, RefCell};
+
+use crate::motion;
 
 pub fn ns(text: &str) -> Retained<NSString> {
     NSString::from_str(text)
+}
+
+pub fn contains(rect: NSRect, point: NSPoint) -> bool {
+    let (x, y) = (point.x - rect.origin.x, point.y - rect.origin.y);
+    (0. ..=rect.size.width).contains(&x) && (0. ..=rect.size.height).contains(&y)
 }
 
 pub fn symbol(name: &str, description: &str) -> Option<Retained<NSImage>> {
@@ -156,6 +164,60 @@ pub fn surface(mtm: MainThreadMarker, radius: f64, fill: &NSColor) -> Retained<N
     surface.setContentViewMargins(NSSize::new(0., 0.));
     surface.setTranslatesAutoresizingMaskIntoConstraints(false);
     surface
+}
+
+type Floating = (Retained<NSBox>, Option<Retained<NSGlassEffectView>>);
+
+thread_local! {
+    /// Every floating surface and its glass, to retint with the accent. Each is built once and kept.
+    static FLOATING: RefCell<Vec<Floating>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A surface that floats over the page: Liquid Glass on macOS 26 and later, else opaque.
+pub fn floating(mtm: MainThreadMarker, radius: f64) -> Retained<NSBox> {
+    let surface = surface(mtm, radius, &crate::cinema_bar::floating_color());
+    add_glass(mtm, &surface);
+    surface
+}
+
+/// Puts the glass behind what `surface` holds. A later `setContentView` would drop it.
+fn add_glass(mtm: MainThreadMarker, surface: &Retained<NSBox>) {
+    let content = surface
+        .contentView()
+        .filter(|_| objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some());
+    let glass = content.map(|content| {
+        surface.setBorderWidth(0.);
+        let glass = NSGlassEffectView::new(mtm);
+        glass.setCornerRadius(surface.cornerRadius());
+        glass.setFrame(content.bounds());
+        glass.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        content.addSubview_positioned_relativeTo(
+            &glass,
+            objc2_app_kit::NSWindowOrderingMode::Below,
+            None,
+        );
+        glass
+    });
+    FLOATING.with_borrow_mut(|all| all.push((surface.clone(), glass)));
+    tint_floating();
+}
+
+/// Gives every floating surface the accent's light. Under glass the fill is thinner, but still
+/// there: glass alone turns mid-grey over a white page and the text on it fades.
+pub fn tint_floating() {
+    let color = crate::cinema_bar::floating_color();
+    let thin = color.colorWithAlphaComponent(0.6);
+    FLOATING.with_borrow(|all| {
+        for (surface, glass) in all {
+            surface.setFillColor(if glass.is_some() { &thin } else { &color });
+            if let Some(glass) = glass {
+                glass.setTintColor(Some(&thin));
+            }
+        }
+    });
 }
 
 fn label(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
@@ -612,9 +674,14 @@ pub fn notice_symbol(text: &str) -> (&'static str, bool) {
 
 impl Notice {
     pub fn new(mtm: MainThreadMarker) -> Self {
-        let root = surface(mtm, 14., &crate::cinema_bar::raised_color());
+        let root = surface(mtm, 14., &crate::cinema_bar::floating_color());
         let label = NSTextField::wrappingLabelWithString(&ns(""), mtm);
         label.setPreferredMaxLayoutWidth(440.);
+        // The empty glass behind pulls inward harder than wrapping text pushes out by default.
+        label.setContentCompressionResistancePriority_forOrientation(
+            750.,
+            objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
+        );
         label.setFont(Some(&NSFont::systemFontOfSize_weight(13., unsafe {
             objc2_app_kit::NSFontWeightMedium
         })));
@@ -644,6 +711,7 @@ impl Notice {
         content.addSubview(&label);
         content.addSubview(&buttons);
         root.setContentView(Some(&content));
+        add_glass(mtm, &root);
         activate(&[
             icon.leadingAnchor()
                 .constraintEqualToAnchor_constant(&content.leadingAnchor(), 14.),
@@ -734,9 +802,14 @@ pub struct AutoNextNotice {
 
 impl AutoNextNotice {
     pub fn new(mtm: MainThreadMarker) -> Self {
-        let root = surface(mtm, 14., &crate::cinema_bar::raised_color());
+        let root = surface(mtm, 14., &crate::cinema_bar::floating_color());
         let label = NSTextField::wrappingLabelWithString(&ns(""), mtm);
         label.setPreferredMaxLayoutWidth(350.);
+        // The empty glass behind pulls inward harder than wrapping text pushes out by default.
+        label.setContentCompressionResistancePriority_forOrientation(
+            750.,
+            objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
+        );
         label.setTranslatesAutoresizingMaskIntoConstraints(false);
         let play =
             unsafe { NSButton::buttonWithTitle_target_action(&ns("Play Now"), None, None, mtm) };
@@ -755,6 +828,7 @@ impl AutoNextNotice {
         content.addSubview(&cancel);
         content.addSubview(&bar);
         root.setContentView(Some(&content));
+        add_glass(mtm, &root);
         activate(&[
             label
                 .leadingAnchor()
@@ -1038,28 +1112,26 @@ impl NowPlayingCard {
     }
 }
 
-/// Dimensions of DooTube's animated pill toggle switch.
-pub const TOGGLE_WIDTH: f64 = 40.;
-pub const TOGGLE_HEIGHT: f64 = 22.;
-const TOGGLE_PAD: f64 = 2.;
+pub const TOGGLE_WIDTH: f64 = 44.;
+const TOGGLE_HEIGHT: f64 = 24.;
+const TOGGLE_PAD: f64 = 3.;
 const TOGGLE_KNOB: f64 = TOGGLE_HEIGHT - TOGGLE_PAD * 2.;
+/// How much longer the knob gets while it is held.
 const TOGGLE_STRETCH: f64 = 5.;
 
-type LayerSlot = std::cell::RefCell<Option<Retained<objc2_quartz_core::CALayer>>>;
-
-/// Internal layer slots kept inside [`ToggleSwitch`].
 pub(crate) struct ToggleLayers {
-    halo: LayerSlot,
-    track: LayerSlot,
-    knob: LayerSlot,
+    track: Retained<CALayer>,
+    /// The accent, which waits behind the knob and grows into the whole track.
+    fill: Retained<CALayer>,
+    knob: Retained<CALayer>,
+    /// A tick that draws itself on the knob, so "on" is not told by color alone.
+    tick: Retained<CAShapeLayer>,
     hovered: Cell<bool>,
     pressed: Cell<bool>,
-    ready: Cell<bool>,
 }
 
 objc2::define_class!(
-    /// A futuristic, GPU-animated pill toggle switch with spring slide, press stretch,
-    /// hover border glow, and an expanding halo ring when turned on.
+    /// A pill switch: the knob slides over, spreading the accent along the track, and is ticked.
     #[unsafe(super(NSButton, objc2_app_kit::NSControl, NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ToggleLayers]
@@ -1071,48 +1143,42 @@ objc2::define_class!(
             // Drawn exclusively with Core Animation sublayers.
         }
 
-        #[unsafe(method(layout))]
-        fn layout(&self) {
-            let _: () = unsafe { objc2::msg_send![super(self), layout] };
-            self.sync_visuals(false);
-        }
-
         #[unsafe(method(setState:))]
         fn set_state(&self, state: objc2_foundation::NSInteger) {
-            let previous = self.state();
             let _: () = unsafe { objc2::msg_send![super(self), setState: state] };
-            let animated = self.ivars().ready.get() && previous != state;
-            let turned_on = previous != objc2_app_kit::NSControlStateValueOn
-                && state == objc2_app_kit::NSControlStateValueOn;
-            self.sync_visuals(animated);
-            if animated && turned_on {
-                self.pulse_halo();
-            }
+            self.sync_visuals(motion::SLIDE);
+        }
+
+        // A click, Space, or performClick: flips the cell without calling `setState:`; this is the
+        // first call that sees the new state.
+        #[unsafe(method(sendAction:to:))]
+        fn send_action(&self, action: Option<Sel>, target: Option<&AnyObject>) -> bool {
+            self.ivars().pressed.set(false);
+            self.sync_visuals(motion::SLIDE);
+            unsafe { objc2::msg_send![super(self), sendAction: action, to: target] }
         }
 
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &objc2_app_kit::NSEvent) {
             self.ivars().hovered.set(true);
-            self.sync_visuals(true);
+            self.sync_visuals(motion::PRESS);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &objc2_app_kit::NSEvent) {
             self.ivars().hovered.set(false);
-            self.ivars().pressed.set(false);
-            self.sync_visuals(true);
+            self.sync_visuals(motion::PRESS);
         }
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &objc2_app_kit::NSEvent) {
-            if !self.isEnabled() {
-                return;
-            }
-            self.ivars().pressed.set(true);
-            self.sync_visuals(true);
+            self.ivars().pressed.set(self.isEnabled());
+            self.sync_visuals(motion::PRESS);
             let _: () = unsafe { objc2::msg_send![super(self), mouseDown: event] };
-            self.ivars().pressed.set(false);
-            self.sync_visuals(true);
+            // Still set when the pointer was let go outside, which sends no action.
+            if self.ivars().pressed.replace(false) {
+                self.sync_visuals(motion::PRESS);
+            }
         }
 
         #[unsafe(method(intrinsicContentSize))]
@@ -1131,12 +1197,12 @@ impl ToggleSwitch {
         action: Option<Sel>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ToggleLayers {
-            halo: std::cell::RefCell::new(None),
-            track: std::cell::RefCell::new(None),
-            knob: std::cell::RefCell::new(None),
+            track: CALayer::new(),
+            fill: CALayer::new(),
+            knob: CALayer::new(),
+            tick: CAShapeLayer::new(),
             hovered: Cell::new(false),
             pressed: Cell::new(false),
-            ready: Cell::new(false),
         });
         let frame = NSRect::new(
             NSPoint::new(0., 0.),
@@ -1148,11 +1214,6 @@ impl ToggleSwitch {
         switch.setTitle(&ns(""));
         switch.setAccessibilityLabel(Some(&ns(title)));
         switch.setToolTip(Some(&ns(title)));
-        switch.setState(if on {
-            objc2_app_kit::NSControlStateValueOn
-        } else {
-            objc2_app_kit::NSControlStateValueOff
-        });
         unsafe {
             switch.setTarget(target);
             switch.setAction(action);
@@ -1160,32 +1221,38 @@ impl ToggleSwitch {
         switch.setTranslatesAutoresizingMaskIntoConstraints(false);
         switch.setWantsLayer(true);
 
+        let ToggleLayers {
+            track,
+            fill,
+            knob,
+            tick,
+            ..
+        } = switch.ivars();
+        track.setFrame(frame);
+        track.setCornerRadius(TOGGLE_HEIGHT / 2.);
+        track.addSublayer(fill);
+        knob.setCornerRadius(TOGGLE_KNOB / 2.);
+        knob.setShadowOpacity(0.25);
+        knob.setShadowRadius(2.);
+        knob.setShadowOffset(NSSize::new(0., 1.));
+        let path = NSBezierPath::new();
+        path.moveToPoint(NSPoint::new(5.2, 9.4));
+        path.lineToPoint(NSPoint::new(7.9, 12.1));
+        path.lineToPoint(NSPoint::new(12.9, 6.4));
+        tick.setPath(Some(&path.CGPath()));
+        tick.setBounds(NSRect::new(
+            NSPoint::new(0., 0.),
+            NSSize::new(TOGGLE_KNOB, TOGGLE_KNOB),
+        ));
+        tick.setFillColor(None);
+        tick.setLineWidth(2.);
+        tick.setLineCap(unsafe { kCALineCapRound });
+        tick.setLineJoin(unsafe { kCALineJoinRound });
+        knob.addSublayer(tick);
         if let Some(root) = switch.layer() {
             root.setMasksToBounds(false);
-            let halo = objc2_quartz_core::CALayer::new();
-            halo.setCornerRadius(TOGGLE_HEIGHT / 2.);
-            halo.setBorderWidth(1.5);
-            halo.setOpacity(0.);
-            root.addSublayer(&halo);
-
-            let track = objc2_quartz_core::CALayer::new();
-            track.setCornerRadius(TOGGLE_HEIGHT / 2.);
-            track.setBorderWidth(1.);
-            track.setShadowOffset(NSSize::new(0., 0.));
-            root.addSublayer(&track);
-
-            let knob = objc2_quartz_core::CALayer::new();
-            knob.setCornerRadius(TOGGLE_KNOB / 2.);
-            knob.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
-            knob.setShadowColor(Some(&NSColor::blackColor().CGColor()));
-            knob.setShadowOpacity(0.28);
-            knob.setShadowRadius(2.5);
-            knob.setShadowOffset(NSSize::new(0., -1.));
-            root.addSublayer(&knob);
-
-            *switch.ivars().halo.borrow_mut() = Some(halo);
-            *switch.ivars().track.borrow_mut() = Some(track);
-            *switch.ivars().knob.borrow_mut() = Some(knob);
+            root.addSublayer(track);
+            root.addSublayer(knob);
         }
 
         let area = unsafe {
@@ -1206,171 +1273,70 @@ impl ToggleSwitch {
                 .heightAnchor()
                 .constraintEqualToConstant(TOGGLE_HEIGHT),
         ]);
-        switch.sync_visuals(false);
-        switch.ivars().ready.set(true);
+        switch.setState(if on {
+            objc2_app_kit::NSControlStateValueOn
+        } else {
+            objc2_app_kit::NSControlStateValueOff
+        });
         switch
     }
 
-    pub fn sync_accent(&self) {
-        self.sync_visuals(false);
-    }
-
-    fn pulse_halo(&self) {
-        if crate::motion::reduced() {
-            return;
-        }
-        let Some(halo) = self.ivars().halo.borrow().clone() else {
-            return;
-        };
-        let accent = crate::cinema_bar::accent_alpha(0.95);
-        objc2_quartz_core::CATransaction::begin();
-        objc2_quartz_core::CATransaction::setDisableActions(true);
-        halo.setBorderColor(Some(&accent.CGColor()));
-        objc2_quartz_core::CATransaction::commit();
-
-        let curve =
-            objc2_quartz_core::CAMediaTimingFunction::functionWithControlPoints(0.16, 1., 0.3, 1.);
-        let fade = objc2_quartz_core::CABasicAnimation::animationWithKeyPath(Some(&ns("opacity")));
-        unsafe {
-            fade.setFromValue(Some(&objc2_foundation::NSNumber::new_f64(0.65)));
-            fade.setToValue(Some(&objc2_foundation::NSNumber::new_f64(0.)));
-        }
-        fade.setDuration(0.38);
-        fade.setTimingFunction(Some(&curve));
-        halo.addAnimation_forKey(&fade, Some(&ns("haloFade")));
-
-        let expand =
-            objc2_quartz_core::CABasicAnimation::animationWithKeyPath(Some(&ns("transform.scale")));
-        unsafe {
-            expand.setFromValue(Some(&objc2_foundation::NSNumber::new_f64(0.98)));
-            expand.setToValue(Some(&objc2_foundation::NSNumber::new_f64(1.32)));
-        }
-        expand.setDuration(0.38);
-        expand.setTimingFunction(Some(&curve));
-        halo.addAnimation_forKey(&expand, Some(&ns("haloScale")));
-    }
-
-    fn sync_visuals(&self, animated: bool) {
+    /// Moves every layer to the current state over `duration`, from wherever it is on screen.
+    fn sync_visuals(&self, duration: f64) {
+        let ToggleLayers {
+            track,
+            fill,
+            knob,
+            tick,
+            hovered,
+            pressed,
+        } = self.ivars();
         let on = self.state() == objc2_app_kit::NSControlStateValueOn;
-        let hovered = self.ivars().hovered.get();
-        let pressed = self.ivars().pressed.get();
-        let use_motion = animated && !crate::motion::reduced();
-
-        let track_rect = NSRect::new(
-            NSPoint::new(0., 0.),
-            NSSize::new(TOGGLE_WIDTH, TOGGLE_HEIGHT),
-        );
-        let knob_w = if pressed {
-            TOGGLE_KNOB + TOGGLE_STRETCH
+        let accent = crate::cinema_bar::accent_alpha(1.).CGColor();
+        let track_alpha = if hovered.get() { 0.34 } else { 0.22 };
+        let knob_width = TOGGLE_KNOB + if pressed.get() { TOGGLE_STRETCH } else { 0. };
+        let (knob_x, knob_color) = if on {
+            (
+                TOGGLE_WIDTH - TOGGLE_PAD - knob_width,
+                crate::cinema_bar::background_color(),
+            )
         } else {
-            TOGGLE_KNOB
+            (TOGGLE_PAD, NSColor::whiteColor())
         };
-        let knob_x = if on {
-            TOGGLE_WIDTH - TOGGLE_PAD - knob_w
+        // One point inside the resting knob, so no accent shows around its edge.
+        let hidden = TOGGLE_KNOB - 2.;
+        let fill_rect = if on {
+            track.bounds()
         } else {
-            TOGGLE_PAD
+            NSRect::new(
+                NSPoint::new(TOGGLE_PAD + 1., TOGGLE_PAD + 1.),
+                NSSize::new(hidden, hidden),
+            )
         };
-        let knob_rect = NSRect::new(
-            NSPoint::new(knob_x, TOGGLE_PAD),
-            NSSize::new(knob_w, TOGGLE_KNOB),
-        );
-
-        let track_fill = if on {
-            crate::cinema_bar::accent_alpha(if hovered { 1. } else { 0.92 })
-        } else {
-            NSColor::secondaryLabelColor().colorWithAlphaComponent(if hovered {
-                0.34
-            } else {
-                0.22
-            })
-        };
-        let track_border = if on {
-            crate::cinema_bar::accent_alpha(if hovered { 1. } else { 0.4 })
-        } else if hovered {
-            crate::cinema_bar::accent_alpha(0.55)
-        } else {
-            NSColor::separatorColor().colorWithAlphaComponent(0.35)
-        };
-        let shadow_opacity = if on {
-            if hovered { 0.55 } else { 0.36 }
-        } else {
-            0.0
-        };
-
-        let track_opt = self.ivars().track.borrow().clone();
-        let knob_opt = self.ivars().knob.borrow().clone();
-        let halo_opt = self.ivars().halo.borrow().clone();
-
-        objc2_quartz_core::CATransaction::begin();
-        objc2_quartz_core::CATransaction::setDisableActions(!use_motion);
-        if use_motion {
-            objc2_quartz_core::CATransaction::setAnimationDuration(0.2);
-            objc2_quartz_core::CATransaction::setAnimationTimingFunction(Some(
-                &objc2_quartz_core::CAMediaTimingFunction::functionWithControlPoints(
-                    0.16, 1., 0.3, 1.,
-                ),
+        motion::layers(duration, || {
+            track.setBackgroundColor(Some(
+                &NSColor::secondaryLabelColor()
+                    .colorWithAlphaComponent(track_alpha)
+                    .CGColor(),
             ));
-        }
-
-        if let Some(halo) = halo_opt {
-            halo.setFrame(track_rect);
-            halo.setBorderColor(Some(&crate::cinema_bar::accent_alpha(0.95).CGColor()));
-        }
-
-        if let Some(track) = track_opt {
-            track.setFrame(track_rect);
-            track.setBackgroundColor(Some(&track_fill.CGColor()));
-            track.setBorderColor(Some(&track_border.CGColor()));
-            track.setShadowColor(Some(&crate::cinema_bar::accent_alpha(1.).CGColor()));
-            track.setShadowOpacity(shadow_opacity);
-            track.setShadowRadius(if hovered { 9. } else { 6. });
-        }
-
-        if let Some(knob) = knob_opt {
-            let old_pos = knob.position();
-            let old_bounds = knob.bounds();
-            knob.setFrame(knob_rect);
-            if use_motion {
-                let spring_pos = objc2_quartz_core::CASpringAnimation::animationWithKeyPath(Some(
-                    &ns("position"),
-                ));
-                unsafe {
-                    spring_pos
-                        .setFromValue(Some(&objc2_foundation::NSValue::valueWithPoint(old_pos)));
-                    spring_pos.setToValue(Some(&objc2_foundation::NSValue::valueWithPoint(
-                        knob.position(),
-                    )));
-                }
-                spring_pos.setMass(1.);
-                spring_pos.setStiffness(460.);
-                spring_pos.setDamping(28.);
-                spring_pos.setDuration(spring_pos.settlingDuration().min(0.32));
-                knob.addAnimation_forKey(&spring_pos, Some(&ns("knobSlide")));
-
-                let spring_bounds =
-                    objc2_quartz_core::CASpringAnimation::animationWithKeyPath(Some(&ns("bounds")));
-                unsafe {
-                    spring_bounds
-                        .setFromValue(Some(&objc2_foundation::NSValue::valueWithRect(old_bounds)));
-                    spring_bounds.setToValue(Some(&objc2_foundation::NSValue::valueWithRect(
-                        knob.bounds(),
-                    )));
-                }
-                spring_bounds.setMass(1.);
-                spring_bounds.setStiffness(520.);
-                spring_bounds.setDamping(32.);
-                spring_bounds.setDuration(spring_bounds.settlingDuration().min(0.28));
-                knob.addAnimation_forKey(&spring_bounds, Some(&ns("knobStretch")));
-            }
-        }
-
-        objc2_quartz_core::CATransaction::commit();
+            fill.setBackgroundColor(Some(&accent));
+            fill.setFrame(fill_rect);
+            fill.setCornerRadius(fill_rect.size.height / 2.);
+            knob.setBackgroundColor(Some(&knob_color.CGColor()));
+            knob.setFrame(NSRect::new(
+                NSPoint::new(knob_x, TOGGLE_PAD),
+                NSSize::new(knob_width, TOGGLE_KNOB),
+            ));
+            tick.setStrokeColor(Some(&accent));
+            tick.setPosition(NSPoint::new(knob_width / 2., TOGGLE_KNOB / 2.));
+            tick.setStrokeEnd(if on { 1. } else { 0. });
+        });
     }
 }
 
 /// Refreshes the accent tint of `control` when it is a [`ToggleSwitch`].
 pub fn sync_toggle_accent(control: &objc2_app_kit::NSControl) {
     if let Some(switch) = control.downcast_ref::<ToggleSwitch>() {
-        switch.sync_accent();
+        switch.sync_visuals(motion::SLIDE);
     }
 }

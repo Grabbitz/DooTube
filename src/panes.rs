@@ -228,12 +228,12 @@ impl AppDelegate {
 
     /// Matches the content background, and with it the strip behind the toolbar, to the active page.
     pub(crate) fn update_backdrop(&self) {
-        if let Some(backdrop) = self.ivars().backdrop.get() {
+        if let Some(layer) = self.ivars().container.get().and_then(|view| view.layer()) {
             let color = self
                 .active()
                 .map(|pane| unsafe { pane.web.underPageBackgroundColor() })
                 .unwrap_or_else(cinema_bar::background_color);
-            backdrop.setFillColor(&color);
+            layer.setBackgroundColor(Some(&color.CGColor()));
         }
     }
 

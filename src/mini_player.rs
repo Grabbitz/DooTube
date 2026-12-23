@@ -478,8 +478,8 @@ impl AppDelegate {
         if let Some(mini) = self.ivars().mini_player.get() {
             match action {
                 "playPause" => motion::pop(&mini.play_pause),
-                "previous" => motion::press_scale(&mini.previous, 0.88, 0.16),
-                "next" => motion::press_scale(&mini.next, 0.88, 0.16),
+                "previous" => motion::press(&mini.previous, false),
+                "next" => motion::press(&mini.next, false),
                 _ => {}
             }
         }

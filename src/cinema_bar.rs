@@ -1,4 +1,4 @@
-use objc2::{AllocAnyThread, MainThreadOnly, define_class, msg_send, rc::Retained};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFont,
     NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration,
@@ -6,7 +6,8 @@ use objc2_app_kit::{
     NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
     NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSRect, NSSize};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CALayer;
 use std::cell::{Cell, RefCell};
 
 use crate::{
@@ -22,6 +23,13 @@ pub fn background_color() -> Retained<NSColor> {
 /// Floating surfaces: the Up Next, Chapters & Bookmarks, Lyrics panels, notices, and suggestions.
 pub fn raised_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.059, 0.082, 0.133, 1.)
+}
+
+/// Surfaces that float over the page: the raised color in the accent's light.
+pub fn floating_color() -> Retained<NSColor> {
+    raised_color()
+        .blendedColorWithFraction_ofColor(0.2, &accent_alpha(1.))
+        .unwrap_or_else(raised_color)
 }
 
 /// Saved items keep their violet highlight in the default cyan theme.
@@ -102,14 +110,16 @@ pub struct CinemaBar {
     left: Retained<NSStackView>,
     actions: Retained<NSStackView>,
     action_group: Retained<NSBox>,
-    divider: Retained<NSBox>,
+    /// The surface behind the bar while it floats over the page.
+    float: Retained<NSBox>,
+    pub hide: Retained<NSButton>,
     search_margins: [Retained<NSLayoutConstraint>; 2],
     nav: Retained<NSStackView>,
-    save_pill: Retained<NSBox>,
-    pip_pill: Retained<NSBox>,
-    audio_only_pill: Retained<NSBox>,
-    chapters_pill: Retained<NSBox>,
-    lyrics_pill: Retained<NSBox>,
+    save_pill: Retained<HoverBox>,
+    pip_pill: Retained<HoverBox>,
+    audio_only_pill: Retained<HoverBox>,
+    chapters_pill: Retained<HoverBox>,
+    lyrics_pill: Retained<HoverBox>,
     count: Retained<NSTextField>,
     show_count: Cell<bool>,
     show_tools: Cell<bool>,
@@ -130,6 +140,7 @@ pub struct CinemaBar {
 pub const HEIGHT: f64 = 52.;
 const CONTROL_HEIGHT: f64 = 34.;
 const CONTROL_RADIUS: f64 = 8.;
+const FLOAT_RADIUS: f64 = 13.;
 
 impl CinemaBar {
     /// Navigation and section switch on the left, search in the middle, video actions on the right.
@@ -248,7 +259,9 @@ impl CinemaBar {
         let audio_only_pill = hover_pill(mtm, &audio_only);
         let chapters_pill = hover_pill(mtm, &chapters);
         let lyrics_pill = hover_pill(mtm, &lyrics);
+        let hide = icon_button(mtm, "", "");
         let left = horizontal(mtm, 12.);
+        left.addArrangedSubview(&hover_pill(mtm, &hide));
         left.addArrangedSubview(&nav);
         left.addArrangedSubview(&hover_pill(mtm, &home));
         left.addArrangedSubview(&switch);
@@ -282,9 +295,9 @@ impl CinemaBar {
         let right = horizontal(mtm, 10.);
         right.addArrangedSubview(&group);
         right.addArrangedSubview(&hover_pill(mtm, &account));
-        let divider = ui::surface(mtm, 0., &hairline_color());
-        divider.setBorderWidth(0.);
-        for view in [&left as &NSView, &right, &search_frame, &divider] {
+        let float = ui::floating(mtm, FLOAT_RADIUS);
+        float.setHidden(true);
+        for view in [&float as &NSView, &left, &right, &search_frame] {
             root.addSubview(view);
         }
         let height = root.heightAnchor().constraintEqualToConstant(HEIGHT);
@@ -353,16 +366,18 @@ impl CinemaBar {
             search
                 .centerYAnchor()
                 .constraintEqualToAnchor(&search_frame.centerYAnchor()),
-            divider
+            float
                 .leadingAnchor()
-                .constraintEqualToAnchor(&root.leadingAnchor()),
-            divider
+                .constraintEqualToAnchor_constant(&root.leadingAnchor(), 8.),
+            float
                 .trailingAnchor()
-                .constraintEqualToAnchor(&root.trailingAnchor()),
-            divider
+                .constraintEqualToAnchor_constant(&root.trailingAnchor(), -8.),
+            float
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&root.topAnchor(), 4.),
+            float
                 .bottomAnchor()
-                .constraintEqualToAnchor(&root.bottomAnchor()),
-            divider.heightAnchor().constraintEqualToConstant(1.),
+                .constraintEqualToAnchor_constant(&root.bottomAnchor(), -4.),
         ]);
         let bar = Self {
             indicator,
@@ -388,7 +403,8 @@ impl CinemaBar {
             left,
             actions,
             action_group: group,
-            divider,
+            float,
+            hide,
             search_margins,
             nav,
             save_pill,
@@ -404,6 +420,7 @@ impl CinemaBar {
             youtube_pill,
             music_pill,
         };
+        bar.set_floating(false);
         bar.set_mode(Mode::YouTube, false);
         bar.set_saved(None);
         bar.set_queue_count(0);
@@ -444,12 +461,12 @@ impl CinemaBar {
         activate(&constraints);
         if animated && self.switch.window().is_some() {
             let switch = self.switch.clone();
-            crate::motion::animate(0.26, false, move || switch.layoutSubtreeIfNeeded(), || {});
-            crate::motion::pop(if youtube_on {
-                &self.youtube
-            } else {
-                &self.music
-            });
+            crate::motion::animate(
+                crate::motion::SLIDE,
+                false,
+                move || switch.layoutSubtreeIfNeeded(),
+                || {},
+            );
         }
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
@@ -478,14 +495,12 @@ impl CinemaBar {
         for surface in [
             self.search_frame.as_ref() as &NSView,
             self.action_group.as_ref(),
-            self.divider.as_ref(),
             self.indicator.as_ref(),
         ] {
             crate::motion::fill_transition(surface, 0.38);
         }
         self.search_frame.setFillColor(&fill);
         self.action_group.setFillColor(&fill);
-        self.divider.setFillColor(&hairline_color());
         self.count.setTextColor(Some(&highlight_color()));
         search_border(&self.search_frame, self.search.currentEditor().is_some());
         self.indicator.setFillColor(&accent_alpha(0.15));
@@ -497,16 +512,15 @@ impl CinemaBar {
     }
 
     pub fn set_audio_only(&self, active: bool) {
-        let changed = self.audio_only_on.replace(active) != active;
+        self.audio_only_on.set(active);
         let color = if active {
             accent_alpha(0.95)
         } else {
             icon_color()
         };
         self.audio_only.setContentTintColor(Some(&color));
-        if changed && active {
-            crate::motion::pop(&self.audio_only);
-        }
+        self.audio_only_pill.ivars().chosen.set(active);
+        self.audio_only_pill.sync();
     }
 
     fn sync_tool_pills(&self) {
@@ -587,6 +601,19 @@ impl CinemaBar {
             .setAccessibilityLabel(Some(&ns(&format!("Up Next, {count} items"))));
     }
 
+    /// Gives the bar its own surface while it hides, and turns its first button into a pin.
+    pub fn set_floating(&self, floating: bool) {
+        self.float.setHidden(!floating);
+        let (name, title) = if floating {
+            ("pin", "Keep Toolbar Visible")
+        } else {
+            ("rectangle.topthird.inset.filled", "Hide Toolbar")
+        };
+        self.hide.setImage(symbol(name, title).as_deref());
+        self.hide.setToolTip(Some(&ns(&format!("{title} (⌥⌘T)"))));
+        self.hide.setAccessibilityLabel(Some(&ns(title)));
+    }
+
     pub fn set_compact(&self, compact: bool) {
         self.left.setSpacing(if compact { 6. } else { 12. });
         self.actions.setSpacing(if compact { 2. } else { 6. });
@@ -622,7 +649,7 @@ fn horizontal(mtm: MainThreadMarker, spacing: f64) -> Retained<NSStackView> {
 }
 
 fn mode_button(mtm: MainThreadMarker, title: &str) -> Retained<NSButton> {
-    let button = NSButton::new(mtm);
+    let button = PressButton::new(mtm).into_super();
     button.setBordered(false);
     button.setTitle(&ns(title));
     button.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
@@ -643,7 +670,7 @@ fn mode_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
 }
 
 /// An icon button's click target, which lights up under the pointer.
-fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
+fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<HoverBox> {
     let pill = HoverBox::new(mtm);
     let area = unsafe {
         NSTrackingArea::initWithRect_options_owner_userInfo(
@@ -657,7 +684,6 @@ fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
         )
     };
     pill.addTrackingArea(&area);
-    let pill = pill.into_super();
     pill.setBoxType(NSBoxType::Custom);
     pill.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
     pill.setBorderWidth(0.);
@@ -699,33 +725,78 @@ fn any_disabled_button(view: &NSView) -> bool {
             .any(|child| any_disabled_button(&child))
 }
 
+#[derive(Default)]
+struct HoverState {
+    light: Retained<CALayer>,
+    hovered: Cell<bool>,
+    /// Stays lit without the pointer, for a mode that is on.
+    chosen: Cell<bool>,
+    lit: Cell<bool>,
+}
+
 define_class!(
-    /// A pill that lightens while the pointer is over an enabled button inside it.
+    /// A pill that light sweeps across from the left while the pointer is over an enabled button
+    /// inside it, leaving by the right.
     #[unsafe(super(NSBox, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
+    #[ivars = HoverState]
     struct HoverBox;
 
     impl HoverBox {
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
-            if !any_disabled_button(self) {
-                crate::motion::fill_transition(self, 0.14);
-                self.setFillColor(&accent_alpha(0.13));
-                crate::motion::press_scale(self, 0.96, 0.18);
-            }
+            self.ivars().hovered.set(!any_disabled_button(self));
+            self.sync();
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            crate::motion::fill_transition(self, 0.16);
-            self.setFillColor(&NSColor::clearColor());
+            self.ivars().hovered.set(false);
+            self.sync();
         }
     }
 );
 
 impl HoverBox {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        unsafe { msg_send![Self::alloc(mtm), init] }
+        let this = Self::alloc(mtm).set_ivars(HoverState::default());
+        let pill: Retained<Self> = unsafe { msg_send![super(this), init] };
+        pill.setWantsLayer(true);
+        let light = &pill.ivars().light;
+        let square = NSRect::new(
+            NSPoint::new(0., 0.),
+            NSSize::new(CONTROL_HEIGHT, CONTROL_HEIGHT),
+        );
+        light.setBounds(square);
+        let clip = CALayer::new();
+        clip.setFrame(square);
+        clip.setCornerRadius(CONTROL_RADIUS);
+        clip.setMasksToBounds(true);
+        clip.addSublayer(light);
+        if let Some(layer) = pill.layer() {
+            layer.insertSublayer_atIndex(&clip, 0);
+        }
+        pill.sync();
+        pill
+    }
+
+    fn sync(&self) {
+        let HoverState {
+            light,
+            hovered,
+            chosen,
+            lit,
+        } = self.ivars();
+        let on = hovered.get() || chosen.get();
+        let entering = !lit.replace(on) && on;
+        crate::motion::layers(crate::motion::SLIDE, || {
+            light.setBackgroundColor(Some(&accent_alpha(0.15).CGColor()));
+            let x = CONTROL_HEIGHT * if on { 0.5 } else { 1.5 };
+            light.setPosition(NSPoint::new(x, CONTROL_HEIGHT / 2.));
+        });
+        if entering {
+            crate::motion::sweep_in(light);
+        }
     }
 }
 
@@ -771,7 +842,7 @@ impl FocusSearchField {
 }
 
 define_class!(
-    /// Toolbar icon button with crisp tactile press feedback on click.
+    /// Toolbar button that sinks while it is held.
     #[unsafe(super(NSButton, NSControl, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     struct PressButton;
@@ -779,12 +850,14 @@ define_class!(
     impl PressButton {
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if self.isEnabled() {
-                crate::motion::press_scale(self, 0.86, 0.16);
+            let enabled = self.isEnabled();
+            if enabled {
+                crate::motion::press(self, true);
             }
             let _: () = unsafe { msg_send![super(self), mouseDown: event] };
-            if self.isEnabled() {
-                crate::motion::pop(self);
+            // The click may have disabled the button; it still has to rise.
+            if enabled {
+                crate::motion::press(self, false);
             }
         }
     }

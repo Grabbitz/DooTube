@@ -9,8 +9,8 @@ use objc2_foundation::{NSData, NSNumber, NSRect, NSValue};
 use objc2_quartz_core::{
     CABasicAnimation, CACurrentMediaTime, CALayer, CAMediaTiming, CAMediaTimingFunction,
     CASpringAnimation, CATransaction, CATransform3DIdentity, CATransition,
-    NSValueCATransform3DAdditions, kCAFillModeBackwards, kCAMediaTimingFunctionEaseInEaseOut,
-    kCATransitionFade,
+    NSValueCATransform3DAdditions, kCAFillModeBackwards, kCAFillModeForwards,
+    kCAMediaTimingFunctionEaseInEaseOut, kCATransitionFade,
 };
 use std::ptr::NonNull;
 
@@ -21,6 +21,11 @@ thread_local! {
     /// Settings → Reduce motion, or macOS's own Reduce motion: no springs, flights, or pulses.
     static REDUCED: Cell<bool> = const { Cell::new(false) };
 }
+
+/// How long a press, a release, or a hover tint takes.
+pub const PRESS: f64 = 0.26;
+/// How long something slides to a new choice: a switch knob, a section marker, a hover sweep.
+pub const SLIDE: f64 = 0.42;
 
 pub fn set_reduced(reduced: bool) {
     REDUCED.with(|cell| cell.set(reduced));
@@ -43,6 +48,31 @@ fn ease_out_expo() -> Retained<CAMediaTimingFunction> {
 /// Slightly gentler deceleration curve (ease-out-quint) for exits and fades.
 fn ease_out_quint() -> Retained<CAMediaTimingFunction> {
     CAMediaTimingFunction::functionWithControlPoints(0.22, 1., 0.36, 1.)
+}
+
+/// Applies `changes` to layers DooTube added itself. Core Animation glides each changed property
+/// from where it is on screen, so a change mid-flight turns around without a jump.
+pub fn layers(duration: f64, changes: impl FnOnce()) {
+    CATransaction::begin();
+    CATransaction::setDisableActions(reduced());
+    CATransaction::setAnimationDuration(duration);
+    CATransaction::setAnimationTimingFunction(Some(&ease_out_expo()));
+    changes();
+    CATransaction::commit();
+}
+
+/// Slides a layer from one width to the left into its own position.
+pub fn sweep_in(layer: &CALayer) {
+    if reduced() {
+        return;
+    }
+    let animation = CABasicAnimation::animationWithKeyPath(Some(&ns("position.x")));
+    let from = layer.position().x - layer.bounds().size.width;
+    unsafe { animation.setFromValue(Some(&NSNumber::new_f64(from))) };
+    animation.setDuration(SLIDE);
+    animation.setTimingFunction(Some(&ease_out_expo()));
+    // The key of the implicit animation, so leaving mid-sweep replaces this one.
+    layer.addAnimation_forKey(&animation, Some(&ns("position")));
 }
 
 /// A damped spring of `key` from `from` to its model value, `to`.
@@ -208,7 +238,7 @@ pub fn slide_out(view: &NSView, dx: f64, dy: f64, duration: f64, done: impl Fn()
     dim.setDuration(duration);
     dim.setTimingFunction(Some(&curve));
     dim.setRemovedOnCompletion(false);
-    dim.setFillMode(unsafe { objc2_quartz_core::kCAFillModeForwards });
+    dim.setFillMode(unsafe { kCAFillModeForwards });
     layer.addAnimation_forKey(&dim, Some(&ns("slideOutFade")));
     for (axis, offset) in [
         ("transform.translation.x", dx),
@@ -225,7 +255,7 @@ pub fn slide_out(view: &NSView, dx: f64, dy: f64, duration: f64, done: impl Fn()
         slide.setDuration(duration);
         slide.setTimingFunction(Some(&curve));
         slide.setRemovedOnCompletion(false);
-        slide.setFillMode(unsafe { objc2_quartz_core::kCAFillModeForwards });
+        slide.setFillMode(unsafe { kCAFillModeForwards });
         layer.addAnimation_forKey(&slide, Some(&ns(axis)));
     }
     CATransaction::commit();
@@ -276,25 +306,36 @@ pub fn pop(view: &NSView) {
     layer.addAnimation_forKey(&anim, Some(&ns("pop")));
 }
 
-/// Subtle tactile press pulse (`0.93` → `1.0`) for toolbar pills on hover/click.
-pub fn press_scale(view: &NSView, scale: f64, duration: f64) {
-    if reduced() {
-        return;
-    }
+/// Sinks a button while it is held down, and lets it rise when released.
+pub fn press(view: &NSView, down: bool) {
     let Some(layer) = layer(view) else {
         return;
     };
-    let start = centered_scale_transform(&layer, scale);
+    let key = ns("press");
+    if reduced() {
+        layer.removeAnimationForKey(&key);
+        return;
+    }
+    let (rest, held) = unsafe {
+        (
+            NSValue::valueWithCATransform3D(CATransform3DIdentity),
+            NSValue::valueWithCATransform3D(centered_scale_transform(&layer, 0.88)),
+        )
+    };
+    // Always rises from fully held, so even the quickest tap is seen.
+    let (from, to) = if down { (rest, held) } else { (held, rest) };
     let anim = CABasicAnimation::animationWithKeyPath(Some(&ns("transform")));
     unsafe {
-        anim.setFromValue(Some(&NSValue::valueWithCATransform3D(start)));
-        anim.setToValue(Some(&NSValue::valueWithCATransform3D(
-            CATransform3DIdentity,
-        )));
+        anim.setFromValue(Some(&from));
+        anim.setToValue(Some(&to));
     }
-    anim.setDuration(duration);
+    anim.setDuration(PRESS);
     anim.setTimingFunction(Some(&ease_out_expo()));
-    layer.addAnimation_forKey(&anim, Some(&ns("press")));
+    if down {
+        anim.setRemovedOnCompletion(false);
+        anim.setFillMode(unsafe { kCAFillModeForwards });
+    }
+    layer.addAnimation_forKey(&anim, Some(&key));
 }
 
 /// Smoothly fades background fill changes on a view's backing layer.

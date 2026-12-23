@@ -94,6 +94,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 | ⌘← / ⌘→ | Music: Previous / Next |
 | ⌃⌘S | Toggle Up Next |
 | ⌃⌘M | Mini Player |
+| ⌥⌘T | Hide or keep the toolbar. While hidden, point at the window's top edge to call it. |
 | ⇧⌘F | Focus Mode |
 | ⌃⌘F | Window full screen |
 | ⌥⌘. / ⌥⌘, | Speed up / Slow down |

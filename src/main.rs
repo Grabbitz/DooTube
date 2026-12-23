@@ -1,4 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
+// The app delegate's `define_class!` recurses once per method.
+#![recursion_limit = "256"]
+
 mod account;
 mod beta;
 mod bookmarks;
@@ -29,6 +32,7 @@ mod settings;
 mod sidebar;
 mod status_item;
 mod suggestions;
+mod toolbar;
 mod ui;
 mod updates;
 mod web;
@@ -52,9 +56,9 @@ use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
     NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSDragOperation,
     NSDraggingInfo, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSImage, NSImageScaling,
-    NSImageView, NSMenu, NSMenuItem, NSPasteboardItem, NSPasteboardTypeURL, NSPasteboardWriting,
-    NSResponder, NSScrollView, NSSearchFieldDelegate, NSStackView, NSTableColumn,
-    NSTableColumnResizingOptions, NSTableView, NSTableViewColumnAutoresizingStyle,
+    NSImageView, NSLayoutConstraint, NSMenu, NSMenuItem, NSPasteboardItem, NSPasteboardTypeURL,
+    NSPasteboardWriting, NSResponder, NSScrollView, NSSearchFieldDelegate, NSStackView,
+    NSTableColumn, NSTableColumnResizingOptions, NSTableView, NSTableViewColumnAutoresizingStyle,
     NSTableViewDataSource, NSTableViewDelegate, NSTableViewDropOperation, NSTableViewStyle, NSText,
     NSTextField, NSTextFieldDelegate, NSTitlePosition, NSToolbar, NSUserInterfaceLayoutOrientation,
     NSView, NSViewFrameDidChangeNotification, NSWindow, NSWindowCollectionBehavior,
@@ -67,9 +71,9 @@ use objc2_foundation::{
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSValue, ns_string,
 };
 use objc2_quartz_core::{
-    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, CATransaction, CATransform3D,
-    CATransform3DIdentity, NSValueCATransform3DAdditions, kCAMediaTimingFunctionEaseInEaseOut,
-    kCAMediaTimingFunctionEaseOut,
+    CABasicAnimation, CAGradientLayer, CAMediaTiming, CAMediaTimingFunction, CATransaction,
+    CATransform3D, CATransform3DIdentity, NSValueCATransform3DAdditions,
+    kCAMediaTimingFunctionEaseInEaseOut, kCAMediaTimingFunctionEaseOut,
 };
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKContentWorld, WKHTTPCookieStore, WKHTTPCookieStoreObserver,
@@ -158,6 +162,10 @@ struct AppIvars {
     panes: OnceCell<[Pane; 2]>,
     mode: Cell<Mode>,
     bar: OnceCell<cinema_bar::CinemaBar>,
+    /// Where the bar and the page start below the window's top edge.
+    toolbar_tops: OnceCell<[Retained<NSLayoutConstraint>; 2]>,
+    /// The hidden bar is floating over the page for now.
+    toolbar_peeking: Cell<bool>,
     suggestions: OnceCell<suggestions::Suggestions>,
     queue_panel: OnceCell<Retained<NSBox>>,
     queue_scrim: OnceCell<Retained<NSBox>>,
@@ -180,8 +188,8 @@ struct AppIvars {
     saved_presentation: Cell<Option<NSApplicationPresentationOptions>>,
     stage: OnceCell<Stage>,
     container: OnceCell<Retained<NSView>>,
-    /// Matches the current content while the Cinema bar keeps its own dark palette.
-    backdrop: OnceCell<Retained<NSBox>>,
+    /// The accent-tinted frame around the page.
+    backdrop: OnceCell<Retained<CAGradientLayer>>,
     native_fullscreen: Cell<bool>,
     sidebar: OnceCell<Retained<NSTableView>>,
     placeholder: OnceCell<ui::Placeholder>,
@@ -997,8 +1005,15 @@ define_class!(
         #[unsafe(method(focusSearch:))]
         fn action_focus_search(&self, _sender: Option<&AnyObject>) {
             if let (Some(bar), Some(window)) = (self.ivars().bar.get(), self.ivars().window.get()) {
+                if self.toolbar_tucked() {
+                    // Their dimming would cover the floating bar.
+                    self.set_queue_visible(false);
+                    self.set_bookmarks_visible(false);
+                    self.set_lyrics_visible(false);
+                    self.peek_toolbar(0.3);
+                }
+                // Also selects the text already there.
                 window.makeFirstResponder(Some(&bar.search));
-                unsafe { bar.search.selectText(None) };
             }
         }
         #[unsafe(method(showYouTube:))]
@@ -1029,6 +1044,21 @@ define_class!(
         fn action_toggle_queue(&self, _sender: Option<&AnyObject>) {
             self.set_queue_visible(!self.ivars().queue_open.get());
         }
+        #[unsafe(method(toggleToolbar:))]
+        fn action_toggle_toolbar(&self, _sender: Option<&AnyObject>) {
+            self.toggle_toolbar();
+        }
+        #[unsafe(method(tuckToolbar:))]
+        fn action_tuck_toolbar(&self, _sender: Option<&AnyObject>) {
+            self.tuck_toolbar();
+        }
+        // The window's top edge is the only tracking area DooTube's delegate owns.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.toolbar_edge_entered();
+        }
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {}
         #[unsafe(method(toggleLyrics:))]
         fn action_toggle_lyrics(&self, _sender: Option<&AnyObject>) {
             self.set_lyrics_visible(!self.lyrics_visible());
@@ -1388,6 +1418,8 @@ impl AppDelegate {
             queue_panel: OnceCell::new(),
             queue_scrim: OnceCell::new(),
             account_menu: RefCell::new(None),
+            toolbar_tops: OnceCell::new(),
+            toolbar_peeking: Cell::new(false),
             fullscreen_mode: Cell::new(None),
             stage_shown: Cell::new(false),
             stage_leaving: Cell::new(false),
