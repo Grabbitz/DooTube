@@ -8,10 +8,11 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.4](../../releases/tag/v0.10.4)
+## What's new in [0.10.5](../../releases/tag/v0.10.5)
 
-- **Smoother motion & animated switches:** Settings toggles now use GPU-animated pill switches with spring motion, press stretch, live accent glow, and halo pulses. Drawers, Command Palette, Search Suggestions, Notices, and toolbar buttons use crisp ease-out transitions with full Reduce Motion support.
-- **Refined playback & lyrics polish:** smooth ambient accent color transitions across the chrome, clickable preset color swatches and tab crossfades in Settings, an animated Mini Player equalizer, an Auto-Next countdown bar, Apple Music-style synced lyrics fading and smooth scroll, hover/slide-out deletes in Chapters & Bookmarks, and smooth CSS transitions in injected YouTube tools (including custom animated Playlist checkboxes and DeArrow crossfades).
+- **A toolbar that gets out of the way:** press ⌥⌘T and the page fills the window. Point at the top edge, or press ⌘L, and the toolbar floats back over the page. The page itself is now a rounded card in a frame tinted with your accent.
+- **Liquid Glass on macOS 26 and later:** drawers, the Command Palette, search suggestions, notices and the floating toolbar are glass tinted with your accent. Earlier versions of macOS keep solid panels.
+- **Calmer motion:** Settings switches slide, fill with your accent and draw a tick, and turn around mid-slide if you click again. Toolbar buttons sink while held. The glow and halos are gone.
 
 ## YouTube tools in the Mac app
 

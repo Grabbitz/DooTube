@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.5 — 2026-12-23
 
 - Hide the toolbar with ⌥⌘T, its first button, or Settings → Appearance, and the page fills the window. Point at the window's top edge, or press ⌘L, and the toolbar floats down over the page; it leaves when the pointer does. Saving a video brings it down for a moment too.
 - The page is now a rounded card in a frame tinted with your accent, which follows the video with the Ambient accent.
