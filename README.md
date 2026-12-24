@@ -8,11 +8,10 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.5](../../releases/tag/v0.10.5)
+## What's new in [0.10.6](../../releases/tag/v0.10.6)
 
-- **A toolbar that gets out of the way:** press ⌥⌘T and the page fills the window. Point at the top edge, or press ⌘L, and the toolbar floats back over the page. The page itself is now a rounded card in a frame tinted with your accent.
-- **Liquid Glass on macOS 26 and later:** drawers, the Command Palette, search suggestions, notices and the floating toolbar are glass tinted with your accent. Earlier versions of macOS keep solid panels.
-- **Calmer motion:** Settings switches slide, fill with your accent and draw a tick, and turn around mid-slide if you click again. Toolbar buttons sink while held. The glow and halos are gone.
+- Connecting Google for playlist tools no longer drops the sign-in reply when the browser sends it a moment late.
+- Searches that start with words such as “data:” or “file:” now search instead of being rejected as links.
 
 ## YouTube tools in the Mac app
 

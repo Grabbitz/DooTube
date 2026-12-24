@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.6 — 2026-12-24
+
+- Connecting Google for playlist tools no longer drops the sign-in reply when the browser sends it a moment late.
+- Searches that start with words such as “data:” or “file:” now search instead of being rejected as links.
+
 ## 0.10.5 — 2026-12-23
 
 - Hide the toolbar with ⌥⌘T, its first button, or Settings → Appearance, and the page fills the window. Point at the window's top edge, or press ⌘L, and the toolbar floats down over the page; it leaves when the pointer does. Saving a video brings it down for a moment too.
