@@ -287,4 +287,47 @@ mod tests {
             &Url::parse("https://www.youtube.com:444/watch").unwrap()
         ));
     }
+    #[test]
+    fn page_tools_cannot_act_outside_their_page_or_setting() {
+        let url = |path: &str| Url::parse(&format!("https://www.youtube.com{path}")).unwrap();
+        let all = json!({"transcriptEnabled":true,"playlistTools":true,"foldersEnabled":true,
+            "speedEnabled":true,"dearrow":true});
+        let allowed = |path: &str, message: Value| authorize(&url(path), &message, &all);
+
+        let playlist = json!({"type":"playlist:remove","playlistId":"PL1"});
+        assert!(allowed("/playlist?list=PL1", playlist.clone()));
+        assert!(!allowed("/playlist?list=PL2", playlist.clone()));
+        assert!(!authorize(
+            &url("/playlist?list=PL1"),
+            &playlist,
+            &json!({})
+        ));
+
+        let copy = json!({"type":"copy","id":"abc"});
+        assert!(allowed("/watch?v=abc", copy.clone()));
+        assert!(!allowed("/shorts/abc", copy));
+        assert!(!allowed("/watch?v=", json!({"type":"copy","id":""})));
+
+        assert!(allowed(
+            "/watch?v=a",
+            json!({"type":"save","patch":{"speed":2}})
+        ));
+        assert!(allowed(
+            "/feed/subscriptions",
+            json!({"type":"save","patch":{"folders":[]}})
+        ));
+        assert!(!allowed(
+            "/watch?v=a",
+            json!({"type":"save","patch":{"folders":[]}})
+        ));
+        assert!(!allowed("/watch?v=a", json!({"type":"save","patch":{}})));
+        assert!(!allowed(
+            "/watch?v=a",
+            json!({"type":"save","patch":{"speed":2,"endpoint":"x"}})
+        ));
+
+        let ids = vec!["aaaaaaaaaaa"; 21];
+        assert!(!allowed("/", json!({"type":"dearrow","ids":ids})));
+        assert!(!allowed("/", json!({"type":"unknown"})));
+    }
 }

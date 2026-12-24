@@ -30,6 +30,8 @@ pub fn parse_input(input: &str) -> Result<Navigation, &'static str> {
             .split_once(':')
             .map(|(prefix, _)| prefix)
             .unwrap_or_default();
+        // "data: science course" is a search; a link has no spaces.
+        let spaced = value.contains(char::is_whitespace);
         if [
             "javascript",
             "file",
@@ -40,7 +42,7 @@ pub fn parse_input(input: &str) -> Result<Navigation, &'static str> {
             "ftp",
         ]
         .iter()
-        .any(|blocked| scheme.eq_ignore_ascii_case(blocked))
+        .any(|blocked| !spaced && scheme.eq_ignore_ascii_case(blocked))
         {
             return Err("Only YouTube web links are supported.");
         }
@@ -948,6 +950,17 @@ mod tests {
             url.as_str(),
             "https://youtube.com/watch?v=abc&list=PL123&t=45"
         );
+    }
+    #[test]
+    fn a_search_may_start_with_a_scheme_word() {
+        for query in [
+            "data: science course",
+            "File: the movie",
+            "http: status codes",
+        ] {
+            assert_eq!(parse_input(query), Ok(Navigation::Search(query.into())));
+        }
+        assert!(parse_input("data:text/html,x").is_err());
     }
     #[test]
     fn rejects_non_youtube_and_unsafe_schemes() {

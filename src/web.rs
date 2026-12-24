@@ -1296,4 +1296,38 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn search_urls_keep_the_query_inside_one_parameter() {
+        let query = "a&b=c #d ไทย";
+        for mode in Mode::ALL {
+            let url = Url::parse(&mode.search_url(query)).unwrap();
+            assert_eq!(Mode::for_url(&url), mode);
+            assert_eq!(url.query_pairs().count(), 1);
+            assert_eq!(url.fragment(), None);
+            assert_eq!(mode.search_query(&url).as_deref(), Some(query));
+            let home = Url::parse(mode.home()).unwrap();
+            assert_eq!(mode.search_query(&home), None);
+        }
+    }
+
+    #[test]
+    fn sign_in_returns_to_the_section_it_started_in() {
+        let param = |url: &str, name: &str| {
+            Url::parse(url)
+                .unwrap()
+                .query_pairs()
+                .find(|(key, _)| key == name)
+                .unwrap()
+                .1
+                .into_owned()
+        };
+        for mode in Mode::ALL {
+            let start = mode.sign_in_url();
+            assert!(crate::core::is_google_sign_in_url(
+                &Url::parse(&start).unwrap()
+            ));
+            assert_eq!(param(&param(&start, "continue"), "next"), mode.home());
+        }
+    }
 }

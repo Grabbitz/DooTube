@@ -90,6 +90,10 @@ fn connect(cfg: &Connection) -> Result<Value, String> {
             }
             Err(_) => return Err("OAuth callback failed.".into()),
         };
+        // macOS hands the listener's non-blocking mode to accepted sockets.
+        if stream.set_nonblocking(false).is_err() {
+            continue;
+        }
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut bytes = [0u8; 8192];
         let count = match stream.read(&mut bytes) {
@@ -302,4 +306,32 @@ pub fn request(m: &Value, cfg: &Connection) -> Result<Value, String> {
             .map_err(|_| "YouTube returned an unreadable response.")?
     };
     Ok(json!({"ok":true,"data":body}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Never connects, so no request leaves the machine.
+    #[test]
+    fn playlist_actions_need_a_connection_first() {
+        let cfg = Connection {
+            endpoint: String::new(),
+            model: String::new(),
+            prompt: String::new(),
+            key: String::new(),
+            client_id: String::new(),
+            client_secret: String::new(),
+        };
+        let run = |kind: &str| request(&json!({"type":kind,"data":{"itemId":"x"}}), &cfg);
+        assert_eq!(run("playlist:status").unwrap()["connected"], false);
+        for kind in ["playlist:list", "playlist:insert", "playlist:remove"] {
+            assert!(
+                run(kind).unwrap_err().starts_with("Connect Google"),
+                "{kind}"
+            );
+        }
+        assert!(run("playlist:connect").unwrap_err().contains("client ID"));
+        assert!(run("remove").is_err());
+    }
 }
