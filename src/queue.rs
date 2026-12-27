@@ -53,6 +53,7 @@ impl AppDelegate {
                 .parse()
                 .unwrap_or(5),
         );
+        self.lower_notice();
         self.update_auto_next_notice();
         self.schedule_auto_next_tick();
     }
@@ -226,7 +227,7 @@ impl AppDelegate {
             self.show_sticky_notice(&format!("Up Next couldn't be saved: {error}"));
             return false;
         }
-        *state = candidate;
+        let previous = std::mem::replace(state, candidate);
         drop(stored);
         // A later list edit can change the meaning of the saved row index.
         self.ivars().removed_video.borrow_mut().take();
@@ -234,7 +235,7 @@ impl AppDelegate {
             notice.undo.setHidden(true);
         }
         self.cancel_auto_next();
-        self.reload_sidebar();
+        self.refresh_queue_rows(Some(&previous.up_next));
         true
     }
 
@@ -338,6 +339,8 @@ impl AppDelegate {
             Some(self),
         );
         let next = ui::menu_item(mtm, "Play Next", Some(sel!(playLinkNext:)), "", Some(self));
+        typography::mixed_menu_item(&add);
+        typography::mixed_menu_item(&next);
         menu.insertItem_atIndex(&add, 0);
         menu.insertItem_atIndex(&next, 1);
         menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 2);

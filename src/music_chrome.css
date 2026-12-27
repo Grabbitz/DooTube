@@ -1,7 +1,7 @@
 /*
  * DooTube's native bar replaces YouTube Music's website nav bar (search, account, logo).
  * YouTube Music's own guide (Home, Explore, Library) stays, as on music.youtube.com.
- * The player page, player bar, controls, branding, ads, lyrics, and page content are untouched.
+ * These rules don't change the player page, player bar, controls, branding, ads, or lyrics.
  */
 ytmusic-nav-bar,
 #nav-bar-background,

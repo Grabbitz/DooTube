@@ -50,6 +50,8 @@ The native toolbar is a 52-point row with Back/Forward, Home and the YouTube/Mus
 
 Appearance applies toolbar spacing and visibility changes immediately. Compact spacing preserves control sizes. Hidden controls remain available in the app menus and command palette.
 
+The App font picker under Settings → Appearance → Theme applies to native DooTube text, app-owned menus, and both provider pages without reloading them. Previous Mini Player font choices and settings backups carry over. If a saved family is unavailable, DooTube uses System without discarding the choice. macOS-rendered window titles, menu-bar headings, system dialogs, and icons are unchanged.
+
 In Settings → Appearance, picking a custom color or submitting a six-digit HEX code selects Custom immediately. The original color travels with settings backups and stays available after switching to Ambient or a preset. Very dark colors are lightened for contrast on dark surfaces. The accent colors the toolbar, drawer borders, Mini Player, and DooTube's own in-page tools, not the provider's controls.
 
 File → Pin Music Page (⌘D) saves or removes a shortcut to the current Music album or playlist. Pins are stored in macOS preferences and appear newest first in the command palette. DooTube reads the title from the displayed collection when pinning, then asks for a name if the heading is unavailable. Opening a pin uses the existing Music pane.

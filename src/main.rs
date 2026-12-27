@@ -33,6 +33,7 @@ mod sidebar;
 mod status_item;
 mod suggestions;
 mod toolbar;
+mod typography;
 mod ui;
 mod updates;
 mod web;
@@ -55,7 +56,7 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationPresentationOptions,
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
     NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSDragOperation,
-    NSDraggingInfo, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSImage, NSImageScaling,
+    NSDraggingInfo, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSImageScaling,
     NSImageView, NSLayoutConstraint, NSMenu, NSMenuItem, NSPasteboardItem, NSPasteboardTypeURL,
     NSPasteboardWriting, NSResponder, NSScrollView, NSSearchFieldDelegate, NSStackView,
     NSTableColumn, NSTableColumnResizingOptions, NSTableView, NSTableViewColumnAutoresizingStyle,
@@ -167,6 +168,11 @@ struct AppIvars {
     /// The hidden bar is floating over the page for now.
     toolbar_peeking: Cell<bool>,
     suggestions: OnceCell<suggestions::Suggestions>,
+    appearance_preview: OnceCell<settings::AppearancePreview>,
+    hex_hint: OnceCell<Retained<NSTextField>>,
+    hex_invalid: Cell<bool>,
+    toolbar_grip: OnceCell<Retained<NSBox>>,
+    notice_bottom: OnceCell<Retained<NSLayoutConstraint>>,
     queue_panel: OnceCell<Retained<NSBox>>,
     queue_scrim: OnceCell<Retained<NSBox>>,
     account_menu: RefCell<Option<Retained<NSMenu>>>,
@@ -853,6 +859,14 @@ define_class!(
     }
 
     unsafe impl NSControlTextEditingDelegate for AppDelegate {
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn editing_started(&self, note: &NSNotification) {
+            if let Some(bar) = self.ivars().bar.get()
+                && note.object().is_some_and(|obj| obj.downcast_ref::<objc2_app_kit::NSSearchField>().is_some_and(|field| std::ptr::eq(field,&*bar.search)))
+            {
+                self.show_recent_searches();
+            }
+        }
         #[unsafe(method(controlTextDidChange:))]
         fn control_text_did_change(&self, notification: &NSNotification) {
             if notification.object().is_some_and(|field| self.is_palette_field(&field)) {
@@ -995,8 +1009,17 @@ define_class!(
             if self.navigate(&text)
                 && let (Some(window), Some(pane)) = (self.ivars().window.get(), self.active())
             {
+                if let Ok(Navigation::Search(query)) = parse_input(&text)
+                    && let Some(list) = self.ivars().suggestions.get()
+                {
+                    list.remember(query);
+                }
                 window.makeFirstResponder(Some(&pane.web));
             }
+        }
+        #[unsafe(method(requestSuggestions:))]
+        fn request_suggestions(&self, _sender: Option<&AnyObject>) {
+            self.fetch_suggestions();
         }
         #[unsafe(method(suggestionClicked:))]
         fn action_suggestion(&self, sender: &NSButton) {
@@ -1014,6 +1037,7 @@ define_class!(
                 }
                 // Also selects the text already there.
                 window.makeFirstResponder(Some(&bar.search));
+                self.show_recent_searches();
             }
         }
         #[unsafe(method(showYouTube:))]
@@ -1183,13 +1207,11 @@ define_class!(
         fn action_capture_frame(&self, _sender: Option<&AnyObject>) {
             self.capture_frame();
         }
-        #[unsafe(method(miniPlayerEntered:))]
-        fn action_mini_player_entered(&self, _sender: Option<&AnyObject>) {
-            self.mini_player_hover(true);
-        }
-        #[unsafe(method(miniPlayerExited:))]
-        fn action_mini_player_exited(&self, _sender: Option<&AnyObject>) {
-            self.mini_player_hover(false);
+        #[unsafe(method(previewSection:))]
+        fn preview_section(&self, sender: &objc2_app_kit::NSPopUpButton) {
+            if let Some(preview) = self.ivars().appearance_preview.get() {
+                preview.set_mode(if sender.indexOfSelectedItem() == 0 { Mode::YouTube } else { Mode::Music });
+            }
         }
         #[unsafe(method(miniPlayerSeek:))]
         fn action_mini_player_seek(&self, _sender: Option<&AnyObject>) {
@@ -1415,6 +1437,11 @@ impl AppDelegate {
             mode: Cell::new(Mode::YouTube),
             bar: OnceCell::new(),
             suggestions: OnceCell::new(),
+            appearance_preview: OnceCell::new(),
+            hex_hint: OnceCell::new(),
+            hex_invalid: Cell::new(false),
+            toolbar_grip: OnceCell::new(),
+            notice_bottom: OnceCell::new(),
             queue_panel: OnceCell::new(),
             queue_scrim: OnceCell::new(),
             account_menu: RefCell::new(None),
@@ -1487,7 +1514,7 @@ impl AppDelegate {
     }
 }
 
-/// Downloads a small file (an image, or a short JSON reply) off the main thread, then hands it to
+/// Downloads a small file off the main thread, then hands a successful result to
 /// `done` on the app delegate.
 fn load_image(url: String, done: impl FnOnce(&AppDelegate, &str, Vec<u8>) + Send + 'static) {
     // ponytail: one small image per account or track, so a plain blocking fetch on a worker thread.

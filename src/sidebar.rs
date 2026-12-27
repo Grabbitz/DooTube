@@ -1,6 +1,61 @@
 //! Sidebar.
 
+#[derive(Debug, PartialEq)]
+enum Edit {
+    Insert(usize),
+    Remove(usize),
+    Move(usize, usize),
+}
+
+// Only animate a verified single edit. Empty lists have a special hint row.
+fn row_edit(old: &[core::QueueItem], new: &[core::QueueItem]) -> Option<Edit> {
+    if old.is_empty() || new.is_empty() {
+        return None;
+    }
+    let first = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    match old.len().cmp(&new.len()) {
+        std::cmp::Ordering::Less if old[first..] == new[first + 1..] => Some(Edit::Insert(first)),
+        std::cmp::Ordering::Greater if old[first + 1..] == new[first..] => {
+            Some(Edit::Remove(first))
+        }
+        std::cmp::Ordering::Equal if first < old.len() => {
+            let last = old.iter().zip(new).rposition(|(a, b)| a != b)?;
+            if old[first] == new[last] && old[first + 1..=last] == new[first..last] {
+                Some(Edit::Move(first, last))
+            } else if old[last] == new[first] && old[first..last] == new[first + 1..=last] {
+                Some(Edit::Move(last, first))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 use super::*;
+
+#[test]
+fn queue_animation_requires_exact_single_edit() {
+    let rows = |ids: &str| {
+        ids.chars()
+            .map(|id| core::QueueItem {
+                url: id.to_string(),
+                title: None,
+                position: None,
+                duration: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = rows("abc");
+    assert_eq!(row_edit(&old, &rows("bca")), Some(Edit::Move(0, 2)));
+    assert_eq!(row_edit(&old, &rows("cab")), Some(Edit::Move(2, 0)));
+    assert_eq!(row_edit(&old, &rows("ac")), Some(Edit::Remove(1)));
+    assert_eq!(row_edit(&old, &rows("axbc")), Some(Edit::Insert(1)));
+    assert_eq!(row_edit(&old, &rows("abcx")), Some(Edit::Insert(3)));
+    assert_eq!(row_edit(&old, &rows("cba")), None);
+    assert_eq!(row_edit(&old, &rows("axc")), None);
+    assert_eq!(row_edit(&rows("a"), &[]), None);
+}
 
 impl AppDelegate {
     pub(crate) fn with_state<T>(&self, read: impl FnOnce(&AppState) -> T) -> Option<T> {
@@ -184,9 +239,38 @@ impl AppDelegate {
     }
 
     pub(crate) fn reload_sidebar(&self) {
+        self.refresh_queue_rows(None);
+    }
+
+    pub(crate) fn refresh_queue_rows(&self, previous: Option<&[core::QueueItem]>) {
         if let Some(table) = self.ivars().sidebar.get() {
             self.ivars().syncing_selection.set(true);
-            table.reloadData();
+            let edit = previous
+                .filter(|_| self.ivars().queue_open.get() && !motion::reduced())
+                .and_then(|old| {
+                    self.with_state(|state| row_edit(old, &state.up_next))
+                        .flatten()
+                });
+            use objc2_app_kit::NSTableViewAnimationOptions as Animation;
+            match edit {
+                Some(Edit::Insert(i)) => table.insertRowsAtIndexes_withAnimation(
+                    &NSIndexSet::indexSetWithIndex(i),
+                    Animation::SlideDown | Animation::EffectFade,
+                ),
+                Some(Edit::Remove(i)) => table.removeRowsAtIndexes_withAnimation(
+                    &NSIndexSet::indexSetWithIndex(i),
+                    Animation::EffectFade,
+                ),
+                Some(Edit::Move(from, to)) => {
+                    table.moveRowAtIndex_toIndex(from as NSInteger, to as NSInteger)
+                }
+                None => {
+                    if previous.is_some() && self.ivars().queue_open.get() {
+                        motion::crossfade(table, 0.16);
+                    }
+                    table.reloadData();
+                }
+            }
             self.ivars().syncing_selection.set(false);
         }
         self.sync_sidebar_selection();

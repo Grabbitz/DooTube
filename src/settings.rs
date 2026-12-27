@@ -3,12 +3,13 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAccessibility, NSColorSpace, NSColorWell, NSColorWellStyle, NSGridCellPlacement,
-    NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField, NSTabViewController,
-    NSTabViewControllerTabStyle, NSTabViewItem, NSUserInterfaceItemIdentification,
-    NSViewController,
+    NSAccessibility, NSColorSpace, NSColorWell, NSColorWellStyle, NSFontManager,
+    NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSPopUpButton, NSSecureTextField,
+    NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem,
+    NSUserInterfaceItemIdentification, NSViewController,
 };
 use objc2_foundation::NSUserDefaults;
+use std::borrow::Cow;
 
 pub(crate) const START_SECTION: &str = "StartSection";
 pub(crate) const LAST_SECTION: &str = "LastSection";
@@ -22,6 +23,8 @@ pub(crate) const AUTO_NEXT_SECONDS: &str = "AutoNextSeconds";
 pub(crate) const BACKGROUND: &str = "KeepPlayingInBackground";
 pub(crate) const ACCENT: &str = "Accent";
 const CUSTOM_ACCENT: &str = "CustomAccent";
+const APP_FONT: &str = "AppFont";
+const LEGACY_MINI_PLAYER_FONT: &str = "MiniPlayerFont";
 pub(crate) const TOOLBAR_HIDDEN: &str = "ToolbarHidden";
 const TOOLBAR_SPACING: &str = "ToolbarSpacing";
 const TOOLBAR_NAVIGATION: &str = "ToolbarShowNavigation";
@@ -42,6 +45,7 @@ pub(crate) enum Kind {
     Toggle(bool),
     /// Menu titles and stored values; the first is the default.
     Choice(&'static [(&'static str, &'static str)]),
+    Font,
     Color,
     Text(bool),
     Button(&'static str),
@@ -240,6 +244,14 @@ const PLAYBACK: &[Setting] = &[
     },
 ];
 
+const FONT_PRESETS: &[(&str, &str)] = &[
+    ("System", "system"),
+    ("Rounded", "rounded"),
+    ("Serif", "serif"),
+    ("Sukhumvit Set (Thai)", "sukhumvit"),
+];
+const FONT_FAMILY_PREFIX: &str = "family:";
+
 const APPEARANCE: &[Setting] = &[
     Setting {
         key: ACCENT,
@@ -252,6 +264,12 @@ const APPEARANCE: &[Setting] = &[
         title: "Custom color",
         detail: "Pick a color or enter #RRGGBB and press Return. Dark colors are lightened for contrast.",
         kind: Kind::Color,
+    },
+    Setting {
+        key: APP_FONT,
+        title: "App font",
+        detail: "Changes text throughout DooTube. Open the menu and type a font name to jump to it.",
+        kind: Kind::Font,
     },
     Setting {
         key: TOOLBAR_HIDDEN,
@@ -519,6 +537,58 @@ pub(crate) fn choice(key: &str) -> &'static str {
         .1
 }
 
+fn valid_font_family(name: &str) -> bool {
+    !name.starts_with('.')
+        && name == name.trim()
+        && name.chars().take(256).count() <= 255
+        && name.chars().any(char::is_alphanumeric)
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '\u{2028}' | '\u{2029}'))
+}
+
+/// The installed-family form is namespaced so it cannot collide with a preset.
+/// Validate its format, not whether the Mac importing a backup has that font.
+pub(super) fn font_family(value: &str) -> Option<&str> {
+    value
+        .strip_prefix(FONT_FAMILY_PREFIX)
+        .filter(|name| valid_font_family(name))
+}
+
+fn valid_app_font(value: &str) -> bool {
+    FONT_PRESETS.iter().any(|(_, preset)| *preset == value) || font_family(value).is_some()
+}
+
+/// The stored preference, including portable family names not installed on this Mac.
+pub(crate) fn app_font() -> Cow<'static, str> {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    if let Some(value) = defaults
+        .stringForKey(&ns(APP_FONT))
+        .or_else(|| defaults.stringForKey(&ns(LEGACY_MINI_PLAYER_FONT)))
+    {
+        let value = value.to_string();
+        if let Some((_, preset)) = FONT_PRESETS.iter().find(|(_, preset)| *preset == value) {
+            return Cow::Borrowed(preset);
+        }
+        if font_family(&value).is_some() {
+            return Cow::Owned(value);
+        }
+    }
+    Cow::Borrowed("system")
+}
+
+/// The chosen available font only; never exposes the Mac's installed-font list to pages.
+pub(crate) fn web_font(mtm: MainThreadMarker) -> Option<String> {
+    typography::web_font(mtm)
+}
+
+fn backup_font(value: &serde_json::Value) -> Option<&str> {
+    value
+        .get(APP_FONT)
+        .or_else(|| value.get(LEGACY_MINI_PLAYER_FONT))?
+        .as_str()
+}
+
 pub(crate) fn set_flag(key: &str, on: bool) {
     NSUserDefaults::standardUserDefaults().setBool_forKey(on, &ns(key));
 }
@@ -535,6 +605,7 @@ pub(crate) fn backup_native() -> serde_json::Value {
         let value = match setting.kind {
             Kind::Toggle(_) => serde_json::json!(flag(setting.key)),
             Kind::Choice(_) => serde_json::json!(choice(setting.key)),
+            Kind::Font => serde_json::json!(app_font()),
             Kind::Color => serde_json::Value::String(hex_color(custom_accent())),
             Kind::Text(_) | Kind::Button(_) => continue,
         };
@@ -550,10 +621,30 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
         .get("ToolbarShowHome")
         .is_some_and(serde_json::Value::is_boolean);
     let missing_color = !map.contains_key(CUSTOM_ACCENT);
-    // Backups from before the toolbar could hide leave it as it is.
+    // Older backups leave these preferences as they are.
     let missing_hidden = !map.contains_key(TOOLBAR_HIDDEN);
-    if map.len() + usize::from(missing_color) + usize::from(missing_hidden)
-        != GENERAL.len() + PLAYBACK.len() + APPEARANCE.len() + usize::from(legacy_home)
+    let missing_app_font = !map.contains_key(APP_FONT);
+    let legacy_font = map.contains_key(LEGACY_MINI_PLAYER_FONT);
+    if legacy_font {
+        if !value[LEGACY_MINI_PLAYER_FONT]
+            .as_str()
+            .is_some_and(valid_app_font)
+        {
+            return Err(format!("Invalid native setting: {LEGACY_MINI_PLAYER_FONT}"));
+        }
+        if !missing_app_font && value[APP_FONT] != value[LEGACY_MINI_PLAYER_FONT] {
+            return Err("Conflicting app font settings".into());
+        }
+    }
+    if map.len()
+        + usize::from(missing_color)
+        + usize::from(missing_hidden)
+        + usize::from(missing_app_font)
+        != GENERAL.len()
+            + PLAYBACK.len()
+            + APPEARANCE.len()
+            + usize::from(legacy_home)
+            + usize::from(legacy_font)
     {
         return Err("Incomplete native settings".into());
     }
@@ -567,6 +658,7 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
                 .get(setting.key)
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|value| options.iter().any(|(_, allowed)| *allowed == value)),
+            Kind::Font => missing_app_font || value[APP_FONT].as_str().is_some_and(valid_app_font),
             // Backups from before custom colors have only the preset name.
             Kind::Color if missing_color => value[ACCENT] != "custom",
             Kind::Color => value[setting.key].as_str().and_then(parse_hex).is_some(),
@@ -581,6 +673,7 @@ pub(crate) fn validate_native(value: &serde_json::Value) -> Result<(), String> {
 
 impl AppDelegate {
     fn set_custom_accent(&self, hex: &str) {
+        self.hex_feedback(false);
         set_choice(CUSTOM_ACCENT, hex);
         // The native picker can change the color while the HEX field still owns the editor.
         // Only an explicit color change should replace an in-progress edit.
@@ -605,7 +698,17 @@ impl AppDelegate {
                     Some(on) => set_flag(setting.key, on),
                     None => continue,
                 },
-                Kind::Choice(_) => set_choice(setting.key, value[setting.key].as_str().unwrap()),
+                Kind::Choice(_) => match value[setting.key].as_str() {
+                    Some(selected) => set_choice(setting.key, selected),
+                    None => continue,
+                },
+                Kind::Font => {
+                    let Some(selected) = backup_font(value) else {
+                        continue;
+                    };
+                    set_choice(APP_FONT, selected);
+                    self.reload_font_picker();
+                }
                 Kind::Color | Kind::Text(_) | Kind::Button(_) => continue,
             }
             self.apply_setting(setting.key);
@@ -613,18 +716,262 @@ impl AppDelegate {
     }
 }
 
+pub(crate) struct AppearancePreview {
+    section: Retained<NSPopUpButton>,
+    strip: Retained<NSStackView>,
+    icons: Vec<Retained<NSImageView>>,
+}
+
+impl AppearancePreview {
+    fn new(app: &AppDelegate) -> Self {
+        let mtm = app.mtm();
+        let section = NSPopUpButton::new(mtm);
+        section.addItemWithTitle(ns_string!("YouTube"));
+        section.addItemWithTitle(ns_string!("Music"));
+        typography::popup(&section);
+        section.setAccessibilityLabel(Some(ns_string!("Preview toolbar for")));
+        unsafe {
+            section.setTarget(Some(app));
+            section.setAction(Some(sel!(previewSection:)));
+        }
+        let strip = NSStackView::new(mtm);
+        strip.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+        strip.setEdgeInsets(objc2_foundation::NSEdgeInsets {
+            top: 10.,
+            left: 14.,
+            bottom: 10.,
+            right: 14.,
+        });
+        strip.setWantsLayer(true);
+        let icons = [
+            "chevron.left",
+            "chevron.right",
+            "house",
+            "play.rectangle.fill",
+            "music.note",
+            "magnifyingglass",
+            "plus.circle",
+            "pip",
+            "headphones",
+            "book",
+            "quote.bubble",
+            "play.square.stack",
+            "number",
+        ]
+        .into_iter()
+        .map(|name| {
+            let image = NSImageView::new(mtm);
+            image.setImage(ui::symbol(name, "").as_deref());
+            image.setAccessibilityElement(false);
+            ui::activate(&[
+                image.widthAnchor().constraintEqualToConstant(17.),
+                image.heightAnchor().constraintEqualToConstant(18.),
+            ]);
+            strip.addArrangedSubview(&image);
+            image
+        })
+        .collect();
+        let preview = Self {
+            strip,
+            icons,
+            section,
+        };
+        preview.set_mode(app.ivars().mode.get());
+        preview
+    }
+
+    pub(crate) fn set_mode(&self, mode: Mode) {
+        self.section
+            .selectItemAtIndex(if mode == Mode::Music { 1 } else { 0 });
+        self.update();
+    }
+
+    pub(crate) fn update(&self) {
+        self.strip
+            .setSpacing(if choice(TOOLBAR_SPACING) == "compact" {
+                6.
+            } else {
+                12.
+            });
+        if let Some(layer) = self.strip.layer() {
+            layer.setCornerRadius(10.);
+            layer.setBackgroundColor(Some(&cinema_bar::floating_color().CGColor()));
+        }
+        let music = self.section.indexOfSelectedItem() == 1;
+        for (i, icon) in self.icons.iter().enumerate() {
+            let key = match i {
+                0 | 1 => Some(TOOLBAR_NAVIGATION),
+                6 | 7 => Some(TOOLBAR_VIDEO_ACTIONS),
+                8..=10 => Some(TOOLBAR_TOOLS),
+                12 => Some(TOOLBAR_QUEUE_COUNT),
+                _ => None,
+            };
+            let wrong_section = matches!(i, 8 | 9) && music || i == 10 && !music;
+            icon.setHidden(wrong_section || key.is_some_and(|k| !flag(k)));
+            let tint = if i == 12 || i == (if music { 4 } else { 3 }) {
+                cinema_bar::accent_alpha(1.)
+            } else {
+                NSColor::colorWithWhite_alpha(0.96, 0.85)
+            };
+            icon.setContentTintColor(Some(&tint));
+        }
+    }
+}
+
 fn secondary(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
     let field = NSTextField::wrappingLabelWithString(&ns(text), mtm);
-    field.setFont(Some(&NSFont::systemFontOfSize(11.)));
+    typography::regular(&field, 11.);
     field.setTextColor(Some(&NSColor::secondaryLabelColor()));
     field.setPreferredMaxLayoutWidth(380.);
     field
 }
 
+const MISSING_FONT_ITEM_TAG: NSInteger = 1;
+
+fn add_font_item(popup: &NSPopUpButton, title: &NSString, value: &str) -> Retained<NSMenuItem> {
+    // Let the popup configure its native item action, without replacing any item
+    // whose title is also the name of a font family.
+    popup.addItemWithTitle(ns_string!(":"));
+    let item = popup.lastItem().expect("the popup just added an item");
+    item.setTitle(title);
+    unsafe { item.setRepresentedObject(Some(&ns(value))) };
+    item
+}
+
+fn load_font_families(popup: &NSPopUpButton, mtm: MainThreadMarker) {
+    popup.removeAllItems();
+    for (title, value) in FONT_PRESETS {
+        add_font_item(popup, &ns(title), value);
+    }
+
+    let manager = NSFontManager::sharedFontManager(mtm);
+    let mut families: Vec<_> = manager.availableFontFamilies().iter().collect();
+    families.sort_unstable_by(|a, b| a.localizedStandardCompare(b).into());
+    families.dedup();
+    let mut needs_separator = true;
+    for family in families {
+        let name = family.to_string();
+        if !valid_font_family(&name) {
+            continue;
+        }
+        if needs_separator {
+            popup
+                .menu()
+                .expect("the popup has a menu")
+                .addItem(&NSMenuItem::separatorItem(mtm));
+            needs_separator = false;
+        }
+        let title = if FONT_PRESETS.iter().any(|(title, _)| *title == name) {
+            ns(&format!("{name} (installed)"))
+        } else {
+            family
+        };
+        add_font_item(popup, &title, &format!("{FONT_FAMILY_PREFIX}{name}"));
+    }
+}
+
+fn font_item_value(item: &NSMenuItem) -> Option<Retained<NSString>> {
+    item.representedObject()?.downcast::<NSString>().ok()
+}
+
+fn sync_font_picker(popup: &NSPopUpButton, value: &str) {
+    let missing = popup.indexOfItemWithTag(MISSING_FONT_ITEM_TAG);
+    if missing >= 0 {
+        popup.removeItemAtIndex(missing);
+    }
+    let effective = web_font(popup.mtm());
+    let family = font_family(value);
+    let selected = if family.is_some() {
+        effective.as_deref()
+    } else {
+        Some(value)
+    };
+    let item = selected.and_then(|selected| {
+        let name = ns(selected);
+        popup
+            .itemArray()
+            .iter()
+            .find(|item| font_item_value(item).as_deref() == Some(&*name))
+    });
+    let tooltip = if let Some(item) = item {
+        popup.selectItem(Some(&item));
+        if value == "sukhumvit" && effective.is_none() {
+            Some(ns(
+                "Sukhumvit Set isn’t available on this Mac. Using System.",
+            ))
+        } else {
+            family.map(ns)
+        }
+    } else if let Some(family) = family {
+        let item = add_font_item(popup, &ns(&format!("Unavailable: {family}")), value);
+        item.setTag(MISSING_FONT_ITEM_TAG);
+        popup.selectItem(Some(&item));
+        Some(ns(&format!(
+            "“{family}” isn’t available on this Mac. Using System."
+        )))
+    } else {
+        None
+    };
+    popup.setToolTip(tooltip.as_deref());
+    popup.setAccessibilityHelp(tooltip.as_deref());
+}
+
 impl AppDelegate {
+    fn reload_font_picker(&self) {
+        for (key, control) in self.ivars().settings_controls.borrow().iter() {
+            if *key == APP_FONT
+                && let Some(popup) = control.downcast_ref::<NSPopUpButton>()
+            {
+                load_font_families(popup, self.mtm());
+                break;
+            }
+        }
+    }
+
+    fn fit_settings_font(&self) {
+        let Some(tabs) = self
+            .ivars()
+            .settings_window
+            .borrow()
+            .as_ref()
+            .and_then(|window| window.contentViewController())
+            .and_then(|controller| controller.downcast::<NSTabViewController>().ok())
+        else {
+            return;
+        };
+        // The forms are scroll documents with explicit frames. Refit every tab, including
+        // detached ones, without replacing their controls or scrolling the top out of view.
+        for item in tabs.tabViewItems().iter() {
+            let Some(scroll) = item
+                .viewController(self.mtm())
+                .and_then(|controller| controller.view().downcast::<NSScrollView>().ok())
+            else {
+                continue;
+            };
+            if let Some(view) = scroll.documentView() {
+                let old = view.frame().size;
+                let size = view.fittingSize();
+                if size == old {
+                    continue;
+                }
+                let clip = scroll.contentView();
+                let origin = clip.bounds().origin;
+                view.setFrameSize(size);
+                clip.scrollToPoint(NSPoint::new(origin.x, origin.y + size.height - old.height));
+                scroll.reflectScrolledClipView(&clip);
+            }
+        }
+    }
+
     pub(crate) fn show_settings(&self) {
         let app = NSApplication::sharedApplication(self.mtm());
+        // Refresh availability after fonts have been installed or removed in Font Book.
+        if typography::refresh(self.mtm()) {
+            self.fit_settings_font();
+            self.apply_web_font();
+        }
         if let Some(window) = self.ivars().settings_window.borrow().as_ref() {
+            self.reload_font_picker();
             self.refresh_settings();
             window.makeKeyAndOrderFront(None);
             app.activate();
@@ -642,6 +989,9 @@ impl AppDelegate {
             let scroll = NSScrollView::new(mtm);
             scroll.setHasVerticalScroller(true);
             scroll.setDocumentView(Some(&view));
+            scroll
+                .contentView()
+                .scrollToPoint(NSPoint::new(0., size.height));
             controller.setView(&scroll);
             controller.setTitle(Some(&ns(title)));
             controller.setPreferredContentSize(NSSize::new(600., size.height.min(480.)));
@@ -668,6 +1018,20 @@ impl AppDelegate {
         let target: &AnyObject = self.as_ref();
         let mut rows = Vec::new();
         for setting in settings {
+            let section = match setting.key {
+                ACCENT => Some("Theme"),
+                TOOLBAR_HIDDEN => Some("Toolbar"),
+                REDUCE_MOTION => Some("Motion & viewing"),
+                _ => None,
+            };
+            if let Some(section) = section {
+                let heading = NSTextField::labelWithString(&ns(section), mtm);
+                typography::set(&heading, 15., typography::Style::Bold);
+                rows.push(NSArray::from_retained_slice(&[
+                    NSView::new(mtm),
+                    heading.into_super().into_super(),
+                ]));
+            }
             let (label, control): (Retained<NSView>, Retained<NSControl>) = match setting.kind {
                 Kind::Toggle(_) => {
                     let switch = ui::ToggleSwitch::new(
@@ -680,7 +1044,7 @@ impl AppDelegate {
                     let title = NSButton::new(mtm);
                     title.setBordered(false);
                     title.setTitle(&ns(setting.title));
-                    title.setFont(Some(&NSFont::systemFontOfSize(13.)));
+                    typography::regular(&title, 13.);
                     title.setAlignment(objc2_app_kit::NSTextAlignment::Left);
                     title.setContentTintColor(Some(&NSColor::labelColor()));
                     title.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -727,11 +1091,24 @@ impl AppDelegate {
                         NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
                     (label.into_super().into_super(), field.into_super())
                 }
-                Kind::Choice(options) => {
+                Kind::Choice(_) | Kind::Font => {
                     let popup = NSPopUpButton::new(mtm);
-                    for (title, _) in options {
-                        popup.addItemWithTitle(&ns(title));
+                    match setting.kind {
+                        Kind::Choice(options) => {
+                            for (title, _) in options {
+                                popup.addItemWithTitle(&ns(title));
+                            }
+                        }
+                        Kind::Font => {
+                            popup.setAccessibilityLabel(Some(&ns(setting.title)));
+                            popup
+                                .setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+                            ui::activate(&[popup.widthAnchor().constraintEqualToConstant(224.)]);
+                            load_font_families(&popup, mtm);
+                        }
+                        _ => unreachable!(),
                     }
+                    typography::popup(&popup);
                     unsafe {
                         popup.setTarget(Some(target));
                         popup.setAction(Some(sel!(settingChanged:)));
@@ -757,6 +1134,12 @@ impl AppDelegate {
                     (label.into_super().into_super(), button.into_super())
                 }
             };
+            if let Some(field) = label.downcast_ref::<NSTextField>() {
+                typography::native(field);
+            }
+            if matches!(setting.kind, Kind::Text(_) | Kind::Button(_)) {
+                typography::native(&control);
+            }
             control.setIdentifier(Some(&ns(setting.key)));
             self.ivars()
                 .settings_controls
@@ -770,6 +1153,7 @@ impl AppDelegate {
                 let field = NSTextField::new(mtm);
                 field.setIdentifier(Some(&ns(setting.key)));
                 field.setPlaceholderString(Some(ns_string!("#RRGGBB")));
+                typography::native(&field);
                 field.setAccessibilityLabel(Some(ns_string!("Custom accent hex code")));
                 unsafe {
                     field.setTarget(Some(target));
@@ -786,6 +1170,9 @@ impl AppDelegate {
                 row.addArrangedSubview(&control);
                 row.addArrangedSubview(&field);
                 cell.addArrangedSubview(&row);
+                let hint = secondary(mtm, setting.detail);
+                cell.addArrangedSubview(&hint);
+                self.ivars().hex_hint.set(hint).ok();
                 let swatches = NSStackView::new(mtm);
                 swatches.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
                 swatches.setSpacing(8.);
@@ -844,7 +1231,9 @@ impl AppDelegate {
             } else {
                 cell.addArrangedSubview(&control);
             }
-            if !setting.detail.is_empty() || matches!(setting.kind, Kind::Text(_)) {
+            if !matches!(setting.kind, Kind::Color)
+                && (!setting.detail.is_empty() || matches!(setting.kind, Kind::Text(_)))
+            {
                 let detail_text = if matches!(setting.kind, Kind::Text(_)) {
                     if matches!(setting.kind, Kind::Text(true)) {
                         format!(
@@ -900,6 +1289,16 @@ impl AppDelegate {
             bottom: 28.,
             right: 32.,
         });
+        if settings.first().is_some_and(|s| s.key == ACCENT) {
+            let preview = AppearancePreview::new(self);
+            let row = NSStackView::new(mtm);
+            row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+            row.setSpacing(12.);
+            row.addArrangedSubview(&preview.section);
+            row.addArrangedSubview(&preview.strip);
+            view.addArrangedSubview(&row);
+            self.ivars().appearance_preview.set(preview).ok();
+        }
         view.addArrangedSubview(&grid);
         ui::activate(&[view
             .widthAnchor()
@@ -934,7 +1333,7 @@ impl AppDelegate {
                 }
             } else if let Some(field) = control.downcast_ref::<NSTextField>() {
                 if *key == CUSTOM_ACCENT {
-                    if field.currentEditor().is_none() {
+                    if field.currentEditor().is_none() && !self.ivars().hex_invalid.get() {
                         field.setStringValue(&ns(&hex_color(custom_accent())));
                     }
                     continue;
@@ -950,20 +1349,26 @@ impl AppDelegate {
                     })));
                 }
             } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
-                if let Some(Kind::Choice(options)) = setting(key).map(|setting| &setting.kind) {
-                    let value = choice(key);
-                    let index = options.iter().position(|(_, v)| *v == value).unwrap_or(0);
-                    popup.selectItemAtIndex(index as NSInteger);
+                match setting(key).map(|setting| &setting.kind) {
+                    Some(Kind::Font) => sync_font_picker(popup, &app_font()),
+                    Some(Kind::Choice(options)) => {
+                        let value = choice(key);
+                        let index = options.iter().position(|(_, v)| *v == value).unwrap_or(0);
+                        popup.selectItemAtIndex(index as NSInteger);
+                    }
+                    _ => {}
                 }
             } else if let Some(checkbox) = control.downcast_ref::<NSButton>()
                 && matches!(setting(key).map(|s| &s.kind), Some(Kind::Toggle(_)))
             {
-                checkbox.setState(if flag(key) {
+                let state = if flag(key) {
                     NSControlStateValueOn
                 } else {
                     NSControlStateValueOff
-                });
-                ui::sync_toggle_accent(control);
+                };
+                if checkbox.state() != state {
+                    checkbox.setState(state);
+                }
             }
         }
     }
@@ -983,6 +1388,34 @@ impl AppDelegate {
         }
         self.apply_setting(ACCENT);
         self.refresh_settings();
+    }
+
+    fn hex_feedback(&self, invalid: bool) {
+        if self.ivars().hex_invalid.replace(invalid) == invalid {
+            return;
+        }
+        let Some(hint) = self.ivars().hex_hint.get() else {
+            return;
+        };
+        let message = if invalid {
+            "Enter six hexadecimal digits (0–9, A–F), e.g. #38C7FF."
+        } else {
+            setting(CUSTOM_ACCENT).unwrap().detail
+        };
+        hint.setStringValue(&ns(message));
+        let color = if invalid {
+            NSColor::systemRedColor()
+        } else {
+            NSColor::secondaryLabelColor()
+        };
+        hint.setTextColor(Some(&color));
+        for (key, control) in self.ivars().settings_controls.borrow().iter() {
+            if *key == CUSTOM_ACCENT
+                && let Some(field) = control.downcast_ref::<NSTextField>()
+            {
+                field.setAccessibilityHelp(invalid.then(|| ns(message)).as_deref());
+            }
+        }
     }
 
     /// A control in the Settings window changed: save it, then apply it.
@@ -1008,9 +1441,8 @@ impl AppDelegate {
                 )
             } else if let Some(field) = control.downcast_ref::<NSTextField>() {
                 let Some(rgb) = parse_hex(&field.stringValue().to_string()) else {
-                    field.setStringValue(&ns(&hex_color(custom_accent())));
+                    self.hex_feedback(true);
                     unsafe { field.selectText(None) };
-                    self.show_notice("Use six hex digits, for example #38C7FF.");
                     return;
                 };
                 rgb
@@ -1059,6 +1491,21 @@ impl AppDelegate {
                 );
             }
         } else if let Some(popup) = control.downcast_ref::<NSPopUpButton>() {
+            if matches!(setting.kind, Kind::Font) {
+                let Some(value) = popup
+                    .selectedItem()
+                    .and_then(|item| font_item_value(&item))
+                    .map(|value| value.to_string())
+                else {
+                    return;
+                };
+                if app_font() != value {
+                    set_choice(APP_FONT, &value);
+                    self.apply_setting(APP_FONT);
+                    sync_font_picker(popup, &value);
+                }
+                return;
+            }
             if let Kind::Choice(options) = setting.kind
                 && let Some((_, value)) = usize::try_from(popup.indexOfSelectedItem())
                     .ok()
@@ -1097,7 +1544,8 @@ impl AppDelegate {
             )
         {
             self.apply_page_prefs();
-        } else {
+        } else if !matches!(setting.kind, Kind::Toggle(_)) {
+            // Switches already show their new values.
             self.refresh_settings();
         }
     }
@@ -1121,6 +1569,12 @@ impl AppDelegate {
             MUSIC_MENU_BAR => self.update_music_status_item(),
             DOCK_BADGE => self.reload_sidebar(),
             ACCENT | CUSTOM_ACCENT => self.update_accent(),
+            APP_FONT => {
+                if typography::refresh(self.mtm()) {
+                    self.fit_settings_font();
+                }
+                self.apply_web_font();
+            }
             TOOLBAR_SPACING
             | TOOLBAR_NAVIGATION
             | TOOLBAR_VIDEO_ACTIONS
@@ -1135,6 +1589,9 @@ impl AppDelegate {
     }
 
     pub(crate) fn apply_toolbar_appearance(&self) {
+        if let Some(preview) = self.ivars().appearance_preview.get() {
+            preview.update();
+        }
         if let Some(bar) = self.ivars().bar.get() {
             bar.set_compact(choice(TOOLBAR_SPACING) == "compact");
             bar.set_visible_controls(
@@ -1149,7 +1606,22 @@ impl AppDelegate {
 
     pub(crate) fn apply_reduced_motion(&self) {
         let system = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
-        motion::set_reduced(flag(REDUCE_MOTION) || system);
+        let reduced = flag(REDUCE_MOTION) || system;
+        if reduced == motion::reduced() {
+            return;
+        }
+        motion::set_reduced(reduced);
+        if reduced {
+            for (_, control) in self.ivars().settings_controls.borrow().iter() {
+                if let Some(switch) = control.downcast_ref::<ui::ToggleSwitch>() {
+                    switch.finish_motion();
+                }
+            }
+        }
+        if let Some(bar) = self.ivars().bar.get() {
+            bar.sync_motion();
+        }
+        self.sync_mini_motion();
     }
 
     /// The section to open at launch.
@@ -1203,6 +1675,7 @@ mod tests {
             let value = match item.kind {
                 Kind::Toggle(default) => serde_json::json!(default),
                 Kind::Choice(options) => serde_json::json!(options[0].1),
+                Kind::Font => serde_json::json!("system"),
                 Kind::Color => serde_json::json!("#39AABB"),
                 Kind::Text(_) | Kind::Button(_) => unreachable!(),
             };
@@ -1228,6 +1701,63 @@ mod tests {
         backup[TOOLBAR_HIDDEN] = serde_json::json!("true");
         assert!(validate_native(&backup).is_err());
         backup.as_object_mut().unwrap().remove(TOOLBAR_HIDDEN);
+        for font in [
+            "system",
+            "rounded",
+            "serif",
+            "sukhumvit",
+            "family:system",
+            "family:Helvetica Neue",
+            "family:ฟอนต์ภาษาไทย",
+            "family:Valid Family Not Installed Here",
+        ] {
+            backup[APP_FONT] = serde_json::json!(font);
+            assert!(validate_native(&backup).is_ok(), "{font}");
+            backup.as_object_mut().unwrap().remove(APP_FONT);
+            backup[LEGACY_MINI_PLAYER_FONT] = serde_json::json!(font);
+            assert!(validate_native(&backup).is_ok(), "legacy {font}");
+            assert_eq!(backup_font(&backup), Some(font));
+            backup[APP_FONT] = serde_json::json!("system");
+            assert_eq!(validate_native(&backup).is_ok(), font == "system");
+            backup
+                .as_object_mut()
+                .unwrap()
+                .remove(LEGACY_MINI_PLAYER_FONT);
+        }
+        for invalid in [
+            serde_json::json!("not-a-font"),
+            serde_json::json!("Helvetica Neue"),
+            serde_json::json!("family:"),
+            serde_json::json!("family: Helvetica"),
+            serde_json::json!("family:Helvetica "),
+            serde_json::json!("family:.Hidden"),
+            serde_json::json!("family:/tmp/Test.otf"),
+            serde_json::json!("family:Name\nSecond Line"),
+            serde_json::json!("family:Name\u{2028}Second Line"),
+            serde_json::json!("family:Name\u{0}"),
+            serde_json::json!("family:system:serif"),
+            serde_json::json!(format!("family:{}", "ก".repeat(256))),
+            serde_json::json!(false),
+            serde_json::Value::Null,
+        ] {
+            backup[APP_FONT] = invalid.clone();
+            assert_eq!(
+                validate_native(&backup),
+                Err(format!("Invalid native setting: {APP_FONT}"))
+            );
+            backup.as_object_mut().unwrap().remove(APP_FONT);
+            backup[LEGACY_MINI_PLAYER_FONT] = invalid;
+            assert_eq!(
+                validate_native(&backup),
+                Err(format!("Invalid native setting: {LEGACY_MINI_PLAYER_FONT}"))
+            );
+            backup
+                .as_object_mut()
+                .unwrap()
+                .remove(LEGACY_MINI_PLAYER_FONT);
+        }
+        assert!(validate_native(&backup).is_ok());
+        assert_eq!(backup_font(&backup), None);
         backup[QUALITY] = serde_json::json!("not-a-quality");
         assert!(validate_native(&backup).is_err());
         backup.as_object_mut().unwrap().remove(QUALITY);

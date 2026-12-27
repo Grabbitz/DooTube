@@ -1,7 +1,7 @@
 //! ⌘K: one box for commands, Music Pins, bookmarks, and saved videos and lists.
 
 use super::*;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSFontWeightMedium, NSStackViewGravity};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSStackViewGravity};
 
 const MAX_ROWS: usize = 9;
 const ROW_HEIGHT: f64 = 40.;
@@ -144,9 +144,7 @@ impl AppDelegate {
         field.setBezeled(false);
         field.setDrawsBackground(false);
         field.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
-        field.setFont(Some(&NSFont::systemFontOfSize_weight(19., unsafe {
-            NSFontWeightMedium
-        })));
+        typography::set(&field, 19., typography::Style::Medium);
         field.setPlaceholderString(Some(ns_string!(
             "Search commands, pins, bookmarks, and videos"
         )));
@@ -489,14 +487,14 @@ impl AppDelegate {
             icon.setImage(ui::symbol(entry.symbol, "").as_deref());
             icon.setContentTintColor(Some(&cinema_bar::accent_alpha(0.9)));
             let title = NSTextField::labelWithString(&ns(&entry.title), mtm);
-            title.setFont(Some(&NSFont::systemFontOfSize(14.)));
+            typography::regular(&title, 14.);
             title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
             title.setContentCompressionResistancePriority_forOrientation(
                 1.,
                 objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
             );
             let detail = NSTextField::labelWithString(&ns(&entry.detail), mtm);
-            detail.setFont(Some(&NSFont::systemFontOfSize(12.)));
+            typography::regular(&detail, 12.);
             detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
             let line = NSStackView::new(mtm);
             line.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -550,6 +548,7 @@ impl AppDelegate {
             row.setTitlePosition(NSTitlePosition::NoTitle);
             row.setBorderWidth(0.);
             let empty = NSTextField::labelWithString(ns_string!("No matches"), mtm);
+            typography::native(&empty);
             empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
             row.setContentView(Some(&empty));
             row.setContentViewMargins(NSSize::new(14., 10.));

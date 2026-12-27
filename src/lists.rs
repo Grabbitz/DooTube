@@ -18,6 +18,7 @@ pub(crate) fn ask_name(
     alert.addButtonWithTitle(&ns(button));
     alert.addButtonWithTitle(ns_string!("Cancel"));
     let field = NSTextField::textFieldWithString(&ns(initial), mtm);
+    typography::native(&field);
     field.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(260., 24.)));
     field.setPlaceholderString(Some(&ns(placeholder)));
     alert.setAccessoryView(Some(&field));

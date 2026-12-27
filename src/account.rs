@@ -146,7 +146,7 @@ impl AppDelegate {
             .borrow()
             .clone()
             .filter(|_| display_identity.is_some());
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Account"));
+        let menu = ui::menu(mtm, "Account");
         // One header like Google's account chip: photo, name, and email (or handle) beneath.
         let header = ui::menu_item(mtm, name, None, "", None);
         header.setEnabled(false);

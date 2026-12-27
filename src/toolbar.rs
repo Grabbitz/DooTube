@@ -100,6 +100,9 @@ impl AppDelegate {
         .filter_map(|kind| window.standardWindowButton(kind))
         .collect();
         bar.set_floating(hidden);
+        if let Some(grip) = ivars.toolbar_grip.get() {
+            grip.setHidden(!tucked);
+        }
         if !tucked {
             bar.root.setHidden(false);
             for light in &lights {
@@ -112,7 +115,7 @@ impl AppDelegate {
         let fading = lights.clone();
         let this = self.retain();
         motion::animate(
-            motion::SLIDE,
+            if tucked { 0.18 } else { 0.26 },
             false,
             move || {
                 if let Some(content) = &content {

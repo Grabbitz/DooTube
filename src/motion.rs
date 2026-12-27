@@ -22,9 +22,10 @@ thread_local! {
     static REDUCED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// How long a press, a release, or a hover tint takes.
-pub const PRESS: f64 = 0.26;
-/// How long something slides to a new choice: a switch knob, a section marker, a hover sweep.
+/// Press and hover feedback leads the change of selection.
+pub const PRESS: f64 = 0.14;
+pub const SELECT: f64 = 0.24;
+/// Larger movements, such as revealing the floating toolbar.
 pub const SLIDE: f64 = 0.42;
 
 pub fn set_reduced(reduced: bool) {
@@ -54,25 +55,22 @@ fn ease_out_quint() -> Retained<CAMediaTimingFunction> {
 /// from where it is on screen, so a change mid-flight turns around without a jump.
 pub fn layers(duration: f64, changes: impl FnOnce()) {
     CATransaction::begin();
-    CATransaction::setDisableActions(reduced());
-    CATransaction::setAnimationDuration(duration);
-    CATransaction::setAnimationTimingFunction(Some(&ease_out_expo()));
+    let instant = reduced() || duration == 0.;
+    CATransaction::setDisableActions(instant);
+    if !instant {
+        CATransaction::setAnimationDuration(duration);
+        CATransaction::setAnimationTimingFunction(Some(&ease_out_quint()));
+    }
     changes();
     CATransaction::commit();
 }
 
-/// Slides a layer from one width to the left into its own position.
-pub fn sweep_in(layer: &CALayer) {
-    if reduced() {
-        return;
-    }
-    let animation = CABasicAnimation::animationWithKeyPath(Some(&ns("position.x")));
-    let from = layer.position().x - layer.bounds().size.width;
-    unsafe { animation.setFromValue(Some(&NSNumber::new_f64(from))) };
-    animation.setDuration(SLIDE);
-    animation.setTimingFunction(Some(&ease_out_expo()));
-    // The key of the implicit animation, so leaving mid-sweep replaces this one.
-    layer.addAnimation_forKey(&animation, Some(&ns("position")));
+/// For our own layers, whose anchor is already at the center.
+pub fn scale(layer: &CALayer, x: f64, y: f64) {
+    let mut transform = unsafe { CATransform3DIdentity };
+    transform.m11 = x;
+    transform.m22 = y;
+    layer.setTransform(transform);
 }
 
 /// A damped spring of `key` from `from` to its model value, `to`.
@@ -306,6 +304,40 @@ pub fn pop(view: &NSView) {
     layer.addAnimation_forKey(&anim, Some(&ns("pop")));
 }
 
+/// Pull the glyph and its highlight toward the entry point, without shifting hit testing.
+pub fn magnetic_entry(view: &NSView, point: objc2_foundation::NSPoint) {
+    if reduced() {
+        return;
+    }
+    let Some(layer) = view.layer() else { return };
+    let bounds = view.bounds().size;
+    let mut offset = unsafe { CATransform3DIdentity };
+    offset.m41 = (point.x - bounds.width / 2.) * 0.12;
+    offset.m42 = (point.y - bounds.height / 2.) * 0.12;
+    let anim = CABasicAnimation::animationWithKeyPath(Some(&ns("sublayerTransform")));
+    unsafe {
+        anim.setFromValue(Some(&NSValue::valueWithCATransform3D(offset)));
+    }
+    anim.setDuration(0.2);
+    anim.setTimingFunction(Some(&ease_out_quint()));
+    layer.addAnimation_forKey(&anim, Some(&ns("entry")));
+}
+
+pub fn shrink_notice(view: &NSView) {
+    if reduced() {
+        return;
+    }
+    let Some(layer) = view.layer() else { return };
+    let anim = CABasicAnimation::animationWithKeyPath(Some(&ns("transform")));
+    let end = centered_scale_transform(&layer, 0.9);
+    unsafe {
+        anim.setToValue(Some(&NSValue::valueWithCATransform3D(end)));
+    }
+    anim.setDuration(0.15);
+    anim.setTimingFunction(Some(&ease_out_quint()));
+    layer.addAnimation_forKey(&anim, Some(&ns("scaleIn")));
+}
+
 /// Sinks a button while it is held down, and lets it rise when released.
 pub fn press(view: &NSView, down: bool) {
     let Some(layer) = layer(view) else {
@@ -319,7 +351,7 @@ pub fn press(view: &NSView, down: bool) {
     let (rest, held) = unsafe {
         (
             NSValue::valueWithCATransform3D(CATransform3DIdentity),
-            NSValue::valueWithCATransform3D(centered_scale_transform(&layer, 0.88)),
+            NSValue::valueWithCATransform3D(centered_scale_transform(&layer, 0.92)),
         )
     };
     // Always rises from fully held, so even the quickest tap is seen.
@@ -329,7 +361,7 @@ pub fn press(view: &NSView, down: bool) {
         anim.setFromValue(Some(&from));
         anim.setToValue(Some(&to));
     }
-    anim.setDuration(PRESS);
+    anim.setDuration(if down { 0.09 } else { PRESS });
     anim.setTimingFunction(Some(&ease_out_expo()));
     if down {
         anim.setRemovedOnCompletion(false);

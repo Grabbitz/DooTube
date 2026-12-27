@@ -16,13 +16,14 @@
     host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646';
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>
-      :host{color-scheme:light dark;font:13px system-ui,sans-serif;--accent:var(--dootube-accent, 56 199 255);--dt-ease:cubic-bezier(0.16,1,0.3,1)}
+      :host{color-scheme:light dark;font:13px system-ui,sans-serif;font-family:var(--dootube-content-font,system-ui,sans-serif);--accent:var(--dootube-accent, 56 199 255);--dt-ease:cubic-bezier(0.16,1,0.3,1)}
       @keyframes dt-panel-in{from{opacity:0;transform:translateY(10px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}
       @keyframes dt-reveal{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
       .panel{width:280px;max-width:calc(100vw - 32px);background:#0d1320;color:#eaf3ff;border:1px solid rgb(var(--accent) / 0.25);border-radius:12px;padding:12px;box-shadow:0 8px 28px #000a;box-sizing:border-box;animation:dt-panel-in 0.26s var(--dt-ease) both}
       h2{font-size:15px;margin:0 0 8px} input{box-sizing:border-box;width:100%;margin:4px 0;padding:7px;background:#141f33;color:#eff6ff;border:1px solid #283b56;border-radius:6px;transition:border-color 0.18s var(--dt-ease)}
       input:focus{border-color:rgb(var(--accent) / 0.7)}
       input:focus-visible,button:focus-visible{outline:2px solid rgb(var(--accent));outline-offset:2px}
+      button{font-family:var(--dootube-content-font,revert)}
       button{margin:3px 3px 3px 0;padding:6px 8px;background:#1a2942;color:#eaf3ff;border:1px solid #283b56;border-radius:6px;cursor:pointer;transition:background-color 0.16s var(--dt-ease),border-color 0.16s var(--dt-ease),transform 0.14s var(--dt-ease),opacity 0.16s var(--dt-ease)}
       button:hover:not(:disabled){background:rgb(var(--accent) / 0.16);border-color:rgb(var(--accent) / 0.45)}
       button:active:not(:disabled){transform:scale(0.97)}

@@ -54,7 +54,7 @@
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
-      :host { position: fixed; right: 18px; bottom: 24px; z-index: 2000; color-scheme: dark; font: 13px/1.45 system-ui, sans-serif; color: #eaf3ff; --accent: var(--dootube-accent, 56 199 255); --dt-ease: cubic-bezier(0.16, 1, 0.3, 1); }
+      :host { position: fixed; right: 18px; bottom: 24px; z-index: 2000; color-scheme: dark; font: 13px/1.45 system-ui, sans-serif; font-family: var(--dootube-content-font, system-ui, sans-serif); color: #eaf3ff; --accent: var(--dootube-accent, 56 199 255); --dt-ease: cubic-bezier(0.16, 1, 0.3, 1); }
       * { box-sizing: border-box; }
       @keyframes dt-panel-in { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
       @keyframes dt-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }

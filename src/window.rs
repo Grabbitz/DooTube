@@ -85,6 +85,18 @@ impl AppDelegate {
             )
         };
         edge.addTrackingArea(&area);
+        let grip = ui::surface(mtm, 1.5, &NSColor::colorWithWhite_alpha(0.9, 0.42));
+        grip.setBorderWidth(0.);
+        edge.addSubview(&grip);
+        ui::activate(&[
+            grip.widthAnchor().constraintEqualToConstant(42.),
+            grip.heightAnchor().constraintEqualToConstant(3.),
+            grip.centerXAnchor()
+                .constraintEqualToAnchor(&edge.centerXAnchor()),
+            grip.centerYAnchor()
+                .constraintEqualToAnchor(&edge.centerYAnchor()),
+        ]);
+        self.ivars().toolbar_grip.set(grip).ok();
         content.addSubview(&edge);
         // The page is a rounded card inside the tinted frame.
         let container = NSView::new(mtm);
@@ -211,9 +223,7 @@ impl AppDelegate {
         let drawer = ui::floating(mtm, 18.);
         let title = NSTextField::labelWithString(ns_string!("Up Next"), mtm);
         title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(20., unsafe {
-            objc2_app_kit::NSFontWeightSemibold
-        })));
+        typography::set(&title, 20., typography::Style::Semibold);
         title.setTranslatesAutoresizingMaskIntoConstraints(false);
         let close = NSButton::new(mtm);
         close.setTitle(ns_string!(""));
@@ -235,6 +245,17 @@ impl AppDelegate {
         drawer.addSubview(&sidebar);
         content.addSubview(&drawer);
         content.addSubview(&notice.root);
+        let notice_top = notice
+            .root
+            .topAnchor()
+            .constraintEqualToAnchor_constant(&safe.topAnchor(), 10.);
+        // Below content hugging: the lower anchor must not stretch the capsule.
+        notice_top.setPriority(100.);
+        let bottom = notice
+            .root
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&safe.bottomAnchor(), -20.);
+        self.ivars().notice_bottom.set(bottom).ok();
         // Keep the countdown actionable even when the drawer and its scrim are already open.
         content.addSubview(&auto_next.root);
         ui::activate(&[
@@ -242,10 +263,7 @@ impl AppDelegate {
                 .root
                 .centerXAnchor()
                 .constraintEqualToAnchor(&safe.centerXAnchor()),
-            notice
-                .root
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&safe.bottomAnchor(), -20.),
+            notice_top,
             notice
                 .root
                 .widthAnchor()
@@ -513,7 +531,7 @@ impl AppDelegate {
             table.setTarget(Some(self));
             table.setAction(Some(sel!(sidebarClicked:)));
         }
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Up Next"));
+        let menu = ui::menu(mtm, "Up Next");
         for item in [
             Some(ui::menu_item(
                 mtm,

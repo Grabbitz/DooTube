@@ -2,8 +2,8 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSFontWeightMedium, NSFontWeightSemibold, NSPasteboard,
-    NSPasteboardTypeString, NSScrollView, NSSearchField,
+    NSAnimatablePropertyContainer, NSPasteboard, NSPasteboardTypeString, NSScrollView,
+    NSSearchField,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,9 +86,7 @@ impl AppDelegate {
 
         let drawer = ui::floating(mtm, 18.);
         let heading = NSTextField::labelWithString(ns_string!("Lyrics"), mtm);
-        heading.setFont(Some(&NSFont::systemFontOfSize_weight(18., unsafe {
-            NSFontWeightSemibold
-        })));
+        typography::set(&heading, 18., typography::Style::Semibold);
         heading.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let copy = NSButton::new(mtm);
@@ -127,20 +125,19 @@ impl AppDelegate {
         }
 
         let song_title = NSTextField::labelWithString(ns_string!("No song playing"), mtm);
-        song_title.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
-            NSFontWeightMedium
-        })));
+        typography::set(&song_title, 14., typography::Style::Medium);
         song_title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         song_title.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let song_artist = NSTextField::labelWithString(ns_string!(""), mtm);
-        song_artist.setFont(Some(&NSFont::systemFontOfSize(12.)));
+        typography::regular(&song_artist, 12.);
         song_artist.setTextColor(Some(&NSColor::secondaryLabelColor()));
         song_artist.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         song_artist.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let search = NSSearchField::new(mtm);
         search.setPlaceholderString(Some(ns_string!("Search lyrics…")));
+        typography::native(&search);
         search.setTranslatesAutoresizingMaskIntoConstraints(false);
         unsafe { search.setDelegate(Some(ProtocolObject::from_ref(self))) };
 
@@ -160,12 +157,12 @@ impl AppDelegate {
         lines_stack.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let body = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
-        body.setFont(Some(&NSFont::systemFontOfSize(14.)));
+        typography::regular(&body, 14.);
         body.setSelectable(true);
         body.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let source = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
-        source.setFont(Some(&NSFont::systemFontOfSize(11.)));
+        typography::regular(&source, 11.);
         source.setTextColor(Some(&NSColor::secondaryLabelColor()));
         source.setTranslatesAutoresizingMaskIntoConstraints(false);
 
@@ -629,10 +626,6 @@ impl AppDelegate {
                 let previous_active = panel.last_active.replace(active_idx);
                 let changed_line = rebuilt || previous_active != active_idx;
                 let highlight = cinema_bar::accent_alpha(1.);
-                let active_font =
-                    NSFont::systemFontOfSize_weight(16., unsafe { NSFontWeightSemibold });
-                let near_font = NSFont::systemFontOfSize_weight(14., unsafe { NSFontWeightMedium });
-                let base_font = NSFont::systemFontOfSize(14.);
                 let base_color = NSColor::labelColor();
                 for (idx, row) in views.iter().enumerate() {
                     let is_active = active_idx == Some(idx);
@@ -644,13 +637,17 @@ impl AppDelegate {
                         Some(_) => 0.30,
                         None => 0.78,
                     };
-                    row.setFont(Some(if is_active {
-                        &active_font
-                    } else if distance == Some(1) {
-                        &near_font
-                    } else {
-                        &base_font
-                    }));
+                    if changed_line {
+                        let role = |line: Option<usize>| match line.map(|a| a.abs_diff(idx)) {
+                            Some(0) => (16., typography::Style::Semibold),
+                            Some(1) => (14., typography::Style::Medium),
+                            _ => (14., typography::Style::Regular),
+                        };
+                        let (size, style) = role(active_idx);
+                        if rebuilt || role(previous_active) != (size, style) {
+                            typography::set(row, size, style);
+                        }
+                    }
                     row.setTextColor(Some(if is_active { &highlight } else { &base_color }));
                     if changed_line && !rebuilt {
                         let fading = row.clone();

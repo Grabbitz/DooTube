@@ -1,16 +1,16 @@
 use objc2::{AllocAnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFont,
-    NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration,
-    NSLayoutConstraint, NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView,
-    NSTextAlignment, NSTextField, NSTrackingArea, NSTrackingAreaOptions,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFontWeightMedium,
+    NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSLayoutConstraint,
+    NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView, NSTextAlignment,
+    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use crate::{
+    motion, typography,
     ui::{self, activate, circular_image, ns, symbol},
     web::Mode,
 };
@@ -73,21 +73,18 @@ pub fn accent_alpha(alpha: f64) -> Retained<NSColor> {
 
 fn search_border(view: &NSBox, focused: bool) {
     let color = if focused {
-        accent_alpha(0.85)
+        accent_alpha(1.)
+            .blendedColorWithFraction_ofColor(0.55, &NSColor::whiteColor())
+            .unwrap_or_else(NSColor::whiteColor)
     } else {
         hairline_color()
     };
-    crate::motion::border_transition(view, &color, 0.18);
-    view.setBorderColor(&color);
+    motion::layers(0., || view.setBorderColor(&color));
 }
 
 /// Resting tint of toolbar glyphs: crisp icy white.
 fn icon_color() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.89, 0.95, 1.0, 0.9)
-}
-
-fn ink_color() -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(0.937, 0.965, 1.0, 1.)
 }
 
 pub struct CinemaBar {
@@ -125,12 +122,8 @@ pub struct CinemaBar {
     show_tools: Cell<bool>,
     audio_only_on: Cell<bool>,
     current_mode: Cell<Mode>,
-    youtube_pill: Retained<NSBox>,
-    music_pill: Retained<NSBox>,
-    /// The highlight that slides behind the selected section.
-    indicator: Retained<NSBox>,
-    indicator_constraints: RefCell<Vec<Retained<objc2_app_kit::NSLayoutConstraint>>>,
-    switch: Retained<NSView>,
+    /// The highlight moves independently of the two stationary click targets.
+    indicator: Retained<CALayer>,
     /// Bars beside Music that dance while it plays.
     equalizer: Retained<NSStackView>,
     bars: Vec<Retained<NSBox>>,
@@ -140,6 +133,8 @@ pub struct CinemaBar {
 pub const HEIGHT: f64 = 52.;
 const CONTROL_HEIGHT: f64 = 34.;
 const CONTROL_RADIUS: f64 = 8.;
+const SEGMENT_WIDTH: f64 = 84.;
+const SEGMENT_INSET: f64 = 2.;
 const FLOAT_RADIUS: f64 = 13.;
 
 impl CinemaBar {
@@ -161,11 +156,31 @@ impl CinemaBar {
         nav.addArrangedSubview(&hover_pill(mtm, &back));
         nav.addArrangedSubview(&hover_pill(mtm, &forward));
 
-        // A shared highlight sits behind the current section.
-        let youtube = mode_button(mtm, "YouTube");
-        let music = mode_button(mtm, "Music");
-        let youtube_pill = mode_pill(mtm, &youtube);
-        let music_pill = mode_pill(mtm, &music);
+        let youtube = mode_button(mtm, "YouTube", "play.fill");
+        let music = mode_button(mtm, "Music", "music.note");
+        let modes = horizontal(mtm, 0.);
+        modes.addArrangedSubview(&youtube);
+        modes.addArrangedSubview(&music);
+        modes.setWantsLayer(true);
+        let indicator = CALayer::new();
+        indicator.setBounds(NSRect::new(
+            NSPoint::ZERO,
+            NSSize::new(
+                SEGMENT_WIDTH - 2. * SEGMENT_INSET,
+                CONTROL_HEIGHT - 2. * SEGMENT_INSET,
+            ),
+        ));
+        indicator.setCornerRadius(CONTROL_RADIUS);
+        indicator.setBorderWidth(1.);
+        indicator.setBorderColor(Some(&accent_alpha(0.35).CGColor()));
+        indicator.setBackgroundColor(Some(&accent_alpha(0.18).CGColor()));
+        if let Some(rail) = modes.layer() {
+            rail.setCornerRadius(CONTROL_RADIUS + SEGMENT_INSET);
+            rail.setBackgroundColor(Some(
+                &background_color().colorWithAlphaComponent(0.55).CGColor(),
+            ));
+            rail.insertSublayer_atIndex(&indicator, 0);
+        }
         let bars: Vec<Retained<NSBox>> = (0..3)
             .map(|_| {
                 let bar = ui::surface(mtm, 1.25, &accent_alpha(0.95));
@@ -184,41 +199,16 @@ impl CinemaBar {
         }
         equalizer.setToolTip(Some(&ns("YouTube Music is playing")));
         equalizer.setHidden(true);
-        let modes = horizontal(mtm, 4.);
-        modes.addArrangedSubview(&youtube_pill);
-        modes.addArrangedSubview(&music_pill);
-        modes.addArrangedSubview(&equalizer);
-        let switch = NSView::new(mtm);
-        switch.setTranslatesAutoresizingMaskIntoConstraints(false);
-        switch.addSubview(&modes);
-        let indicator = ui::surface(mtm, CONTROL_RADIUS, &accent_alpha(0.15));
-        indicator.setBorderWidth(0.);
-        switch.addSubview_positioned_relativeTo(
-            &indicator,
-            objc2_app_kit::NSWindowOrderingMode::Below,
-            None,
-        );
-        activate(&[
-            modes
-                .leadingAnchor()
-                .constraintEqualToAnchor(&switch.leadingAnchor()),
-            modes
-                .trailingAnchor()
-                .constraintEqualToAnchor(&switch.trailingAnchor()),
-            modes
-                .topAnchor()
-                .constraintEqualToAnchor(&switch.topAnchor()),
-            modes
-                .bottomAnchor()
-                .constraintEqualToAnchor(&switch.bottomAnchor()),
-        ]);
+        let switch = horizontal(mtm, 4.);
+        switch.addArrangedSubview(&modes);
+        switch.addArrangedSubview(&equalizer);
 
         // The field draws nothing itself; its containing surface is the visible control.
         let search = FocusSearchField::new(mtm).into_super();
         search.setPlaceholderString(Some(&ns("Search YouTube")));
         search.setToolTip(Some(&ns("Search YouTube")));
         search.setAccessibilityLabel(Some(&ns("Search YouTube")));
-        search.setFont(Some(&NSFont::systemFontOfSize(14.5)));
+        typography::regular(&search, 14.5);
         search.setBezeled(false);
         search.setDrawsBackground(false);
         search.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
@@ -245,10 +235,7 @@ impl CinemaBar {
         let lyrics = icon_button(mtm, "quote.bubble", "Music Lyrics");
         let queue = icon_button(mtm, "play.square.stack", "Up Next");
         let count = NSTextField::labelWithString(&ns("0"), mtm);
-        count.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-            13.,
-            unsafe { NSFontWeightSemibold },
-        )));
+        typography::set(&count, 13., typography::Style::NumericSemibold);
         count.setTextColor(Some(&highlight_color()));
         count.setAlignment(NSTextAlignment::Center);
         count.setAccessibilityLabel(Some(&ns("Queued items")));
@@ -317,6 +304,11 @@ impl CinemaBar {
                 .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -16.),
         ];
         activate(&search_margins);
+        // At the narrowest window sizes, give up search space before clipping a segment.
+        let search_min = search_frame
+            .widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(140.);
+        search_min.setPriority(740.);
         for view in [&search as &NSView, &search_frame] {
             view.setContentCompressionResistancePriority_forOrientation(
                 250.,
@@ -344,9 +336,7 @@ impl CinemaBar {
             search_frame
                 .heightAnchor()
                 .constraintEqualToConstant(CONTROL_HEIGHT),
-            search_frame
-                .widthAnchor()
-                .constraintGreaterThanOrEqualToConstant(140.),
+            search_min,
             search_frame
                 .widthAnchor()
                 .constraintLessThanOrEqualToConstant(480.),
@@ -381,8 +371,6 @@ impl CinemaBar {
         ]);
         let bar = Self {
             indicator,
-            indicator_constraints: RefCell::new(Vec::new()),
-            switch,
             equalizer,
             bars,
             root,
@@ -417,8 +405,6 @@ impl CinemaBar {
             show_tools: Cell::new(true),
             audio_only_on: Cell::new(false),
             current_mode: Cell::new(Mode::YouTube),
-            youtube_pill,
-            music_pill,
         };
         bar.set_floating(false);
         bar.set_mode(Mode::YouTube, false);
@@ -430,44 +416,22 @@ impl CinemaBar {
 
     /// Selects a section and optionally slides the highlight into place.
     pub fn set_mode(&self, mode: Mode, animated: bool) {
-        self.current_mode.set(mode);
-        self.sync_tool_pills();
-        let (active, inactive) = (ink_color(), NSColor::secondaryLabelColor());
-        let youtube_on = matches!(mode, Mode::YouTube);
-        let music_on = !youtube_on;
-        let pill = if youtube_on {
-            &self.youtube_pill
-        } else {
-            &self.music_pill
-        };
-        let constraints = vec![
-            self.indicator
-                .leadingAnchor()
-                .constraintEqualToAnchor(&pill.leadingAnchor()),
-            self.indicator
-                .trailingAnchor()
-                .constraintEqualToAnchor(&pill.trailingAnchor()),
-            self.indicator
-                .topAnchor()
-                .constraintEqualToAnchor(&pill.topAnchor()),
-            self.indicator
-                .bottomAnchor()
-                .constraintEqualToAnchor(&pill.bottomAnchor()),
-        ];
-        let old = self.indicator_constraints.replace(constraints.clone());
-        objc2_app_kit::NSLayoutConstraint::deactivateConstraints(
-            &objc2_foundation::NSArray::from_retained_slice(&old),
-        );
-        activate(&constraints);
-        if animated && self.switch.window().is_some() {
-            let switch = self.switch.clone();
-            crate::motion::animate(
-                crate::motion::SLIDE,
-                false,
-                move || switch.layoutSubtreeIfNeeded(),
-                || {},
-            );
+        if self.current_mode.replace(mode) == mode && animated {
+            return;
         }
+        self.sync_tool_pills();
+        let youtube_on = mode == Mode::YouTube;
+        let music_on = !youtube_on;
+        let duration = if animated && self.youtube.window().is_some() {
+            motion::SELECT
+        } else {
+            0.
+        };
+        motion::layers(duration, || {
+            let x = SEGMENT_WIDTH * if youtube_on { 0.5 } else { 1.5 };
+            self.indicator
+                .setPosition(NSPoint::new(x, CONTROL_HEIGHT / 2.));
+        });
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
         } else {
@@ -478,14 +442,25 @@ impl CinemaBar {
         } else {
             "Music"
         })));
-        self.youtube
-            .setContentTintColor(Some(if youtube_on { &active } else { &inactive }));
-        self.music
-            .setContentTintColor(Some(if music_on { &active } else { &inactive }));
+        self.tint_modes();
         let placeholder = ns(mode.search_placeholder());
         self.search.setPlaceholderString(Some(&placeholder));
         self.search.setAccessibilityLabel(Some(&placeholder));
         self.search.setToolTip(Some(&placeholder));
+    }
+
+    fn tint_modes(&self) {
+        // Keep the selected label brighter than its neighbor even with a black custom accent.
+        let accent = accent_alpha(1.)
+            .blendedColorWithFraction_ofColor(0.78, &NSColor::whiteColor())
+            .unwrap_or_else(NSColor::whiteColor);
+        let idle = icon_color();
+        for (button, mode) in [(&self.youtube, Mode::YouTube), (&self.music, Mode::Music)] {
+            let selected = mode == self.current_mode.get();
+            button.setAccessibilitySelected(selected);
+            button.setContentTintColor(Some(if selected { &accent } else { &idle }));
+            button.setAlphaValue(if selected { 1. } else { 0.68 });
+        }
     }
 
     /// Updates the selection, playback bars, and focused search outline with a smooth color melt.
@@ -495,7 +470,6 @@ impl CinemaBar {
         for surface in [
             self.search_frame.as_ref() as &NSView,
             self.action_group.as_ref(),
-            self.indicator.as_ref(),
         ] {
             crate::motion::fill_transition(surface, 0.38);
         }
@@ -503,7 +477,13 @@ impl CinemaBar {
         self.action_group.setFillColor(&fill);
         self.count.setTextColor(Some(&highlight_color()));
         search_border(&self.search_frame, self.search.currentEditor().is_some());
-        self.indicator.setFillColor(&accent_alpha(0.15));
+        self.tint_modes();
+        motion::layers(motion::SELECT, || {
+            self.indicator
+                .setBorderColor(Some(&accent_alpha(0.35).CGColor()));
+            self.indicator
+                .setBackgroundColor(Some(&accent_alpha(0.18).CGColor()));
+        });
         for bar in &self.bars {
             crate::motion::fill_transition(bar, 0.38);
             bar.setFillColor(&accent_alpha(0.95));
@@ -539,11 +519,20 @@ impl CinemaBar {
             return;
         }
         self.equalizer.setHidden(!playing);
+        self.sync_motion();
+    }
+
+    pub(crate) fn sync_motion(&self) {
+        if motion::reduced() {
+            self.indicator.removeAllAnimations();
+        }
         for (bar, period) in self.bars.iter().zip([0.9, 1.25, 0.75]) {
-            if playing {
-                crate::motion::pulse_height(bar, 0.25, period);
+            if self.equalizer.isHidden() || motion::reduced() {
+                if let Some(layer) = bar.layer() {
+                    layer.removeAnimationForKey(&ns("pulse"));
+                }
             } else {
-                crate::motion::stop(bar);
+                motion::pulse_height(bar, 0.25, period);
             }
         }
     }
@@ -603,12 +592,15 @@ impl CinemaBar {
 
     /// Gives the bar its own surface while it hides, and turns its first button into a pin.
     pub fn set_floating(&self, floating: bool) {
-        self.float.setHidden(!floating);
         let (name, title) = if floating {
             ("pin", "Keep Toolbar Visible")
         } else {
             ("rectangle.topthird.inset.filled", "Hide Toolbar")
         };
+        if self.float.isHidden() == floating {
+            motion::crossfade(&self.hide, 0.14);
+        }
+        self.float.setHidden(!floating);
         self.hide.setImage(symbol(name, title).as_deref());
         self.hide.setToolTip(Some(&ns(&format!("{title} (⌥⌘T)"))));
         self.hide.setAccessibilityLabel(Some(&ns(title)));
@@ -648,25 +640,30 @@ fn horizontal(mtm: MainThreadMarker, spacing: f64) -> Retained<NSStackView> {
     stack
 }
 
-fn mode_button(mtm: MainThreadMarker, title: &str) -> Retained<NSButton> {
+fn mode_button(mtm: MainThreadMarker, title: &str, icon: &str) -> Retained<NSButton> {
     let button = PressButton::new(mtm).into_super();
     button.setBordered(false);
     button.setTitle(&ns(title));
-    button.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
-        NSFontWeightMedium
-    })));
+    button.setImage(symbol(icon, title).as_deref());
+    button.setImagePosition(objc2_app_kit::NSCellImagePosition::ImageLeading);
+    button.setImageHugsTitle(true);
+    let weight = unsafe { NSFontWeightSemibold };
+    button.setSymbolConfiguration(Some(
+        &NSImageSymbolConfiguration::configurationWithPointSize_weight(11., weight),
+    ));
+    typography::set(&button, 13., typography::Style::Semibold);
     button.setToolTip(Some(&ns(title)));
     button.setAccessibilityLabel(Some(&ns(title)));
     button.setTranslatesAutoresizingMaskIntoConstraints(false);
+    activate(&[
+        button
+            .widthAnchor()
+            .constraintEqualToConstant(SEGMENT_WIDTH),
+        button
+            .heightAnchor()
+            .constraintEqualToConstant(CONTROL_HEIGHT),
+    ]);
     button
-}
-
-/// The target for one section of the switch.
-fn mode_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<NSBox> {
-    let pill = ui::surface(mtm, CONTROL_RADIUS, &NSColor::clearColor());
-    pill.setBorderWidth(0.);
-    fill_pill(&pill, button, 12.);
-    pill
 }
 
 /// An icon button's click target, which lights up under the pointer.
@@ -691,22 +688,17 @@ fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<HoverBox> {
     pill.setCornerRadius(CONTROL_RADIUS);
     pill.setFillColor(&NSColor::clearColor());
     pill.setTranslatesAutoresizingMaskIntoConstraints(false);
-    fill_pill(&pill, button, 0.);
-    activate(&[pill.widthAnchor().constraintEqualToConstant(CONTROL_HEIGHT)]);
-    pill
-}
-
-fn fill_pill(pill: &NSBox, button: &NSButton, inset: f64) {
     pill.addSubview(button);
     activate(&[
+        pill.widthAnchor().constraintEqualToConstant(CONTROL_HEIGHT),
         pill.heightAnchor()
             .constraintEqualToConstant(CONTROL_HEIGHT),
         button
             .leadingAnchor()
-            .constraintEqualToAnchor_constant(&pill.leadingAnchor(), inset),
+            .constraintEqualToAnchor(&pill.leadingAnchor()),
         button
             .trailingAnchor()
-            .constraintEqualToAnchor_constant(&pill.trailingAnchor(), -inset),
+            .constraintEqualToAnchor(&pill.trailingAnchor()),
         button
             .topAnchor()
             .constraintEqualToAnchor(&pill.topAnchor()),
@@ -714,6 +706,7 @@ fn fill_pill(pill: &NSBox, button: &NSButton, inset: f64) {
             .bottomAnchor()
             .constraintEqualToAnchor(&pill.bottomAnchor()),
     ]);
+    pill
 }
 
 fn any_disabled_button(view: &NSView) -> bool {
@@ -731,12 +724,10 @@ struct HoverState {
     hovered: Cell<bool>,
     /// Stays lit without the pointer, for a mode that is on.
     chosen: Cell<bool>,
-    lit: Cell<bool>,
 }
 
 define_class!(
-    /// A pill that light sweeps across from the left while the pointer is over an enabled button
-    /// inside it, leaving by the right.
+    /// A centered highlight that expands under the pointer without moving the hit target.
     #[unsafe(super(NSBox, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = HoverState]
@@ -744,8 +735,12 @@ define_class!(
 
     impl HoverBox {
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
+        fn mouse_entered(&self, event: &NSEvent) {
             self.ivars().hovered.set(!any_disabled_button(self));
+            if self.ivars().hovered.get() && !motion::reduced() {
+                let point = self.convertPoint_fromView(event.locationInWindow(), None);
+                motion::magnetic_entry(self, point);
+            }
             self.sync();
         }
 
@@ -767,16 +762,13 @@ impl HoverBox {
             NSPoint::new(0., 0.),
             NSSize::new(CONTROL_HEIGHT, CONTROL_HEIGHT),
         );
-        light.setBounds(square);
-        let clip = CALayer::new();
-        clip.setFrame(square);
-        clip.setCornerRadius(CONTROL_RADIUS);
-        clip.setMasksToBounds(true);
-        clip.addSublayer(light);
+        light.setFrame(square);
+        light.setCornerRadius(CONTROL_RADIUS);
+        light.setOpacity(0.);
+        motion::scale(light, 0.68, 0.68);
         if let Some(layer) = pill.layer() {
-            layer.insertSublayer_atIndex(&clip, 0);
+            layer.insertSublayer_atIndex(light, 0);
         }
-        pill.sync();
         pill
     }
 
@@ -785,18 +777,22 @@ impl HoverBox {
             light,
             hovered,
             chosen,
-            lit,
         } = self.ivars();
         let on = hovered.get() || chosen.get();
-        let entering = !lit.replace(on) && on;
-        crate::motion::layers(crate::motion::SLIDE, || {
-            light.setBackgroundColor(Some(&accent_alpha(0.15).CGColor()));
-            let x = CONTROL_HEIGHT * if on { 0.5 } else { 1.5 };
-            light.setPosition(NSPoint::new(x, CONTROL_HEIGHT / 2.));
+        motion::layers(motion::PRESS, || {
+            if on {
+                light.setBackgroundColor(Some(&accent_alpha(1.).CGColor()));
+            }
+            let opacity = match (chosen.get(), hovered.get()) {
+                (true, true) => 0.28,
+                (true, false) => 0.2,
+                (false, true) => 0.14,
+                (false, false) => 0.,
+            };
+            light.setOpacity(opacity);
+            let size = if on { 1. } else { 0.68 };
+            motion::scale(light, size, size);
         });
-        if entering {
-            crate::motion::sweep_in(light);
-        }
     }
 }
 

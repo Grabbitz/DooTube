@@ -11,6 +11,22 @@ impl AppDelegate {
         self.pane(self.ivars().mode.get())
     }
 
+    /// Refresh both documents and the shared document-start scripts without reloading.
+    pub(crate) fn apply_web_font(&self) {
+        let Some(pane) = self.pane(Mode::YouTube) else {
+            return;
+        };
+        let mtm = self.mtm();
+        let controller = unsafe { pane.web.configuration().userContentController() };
+        playback::install_page_scripts(&controller, mtm);
+        let script = web::set_web_font_script(settings::web_font(mtm).as_deref());
+        for mode in Mode::ALL {
+            if let Some(pane) = self.pane(mode) {
+                power::eval(&pane.web, &script, mtm);
+            }
+        }
+    }
+
     pub(crate) fn mode_of(&self, web: &WKWebView) -> Option<Mode> {
         Mode::ALL.into_iter().find(|mode| {
             self.pane(*mode)
@@ -35,7 +51,11 @@ impl AppDelegate {
             self.exit_video_fullscreen(false);
         }
         let ivars = self.ivars();
-        ivars.mode.set(mode);
+        if ivars.mode.replace(mode) != mode
+            && let Some(preview) = ivars.appearance_preview.get()
+        {
+            preview.set_mode(mode);
+        }
         settings::set_choice(
             settings::LAST_SECTION,
             if mode == Mode::Music {
@@ -194,7 +214,7 @@ impl AppDelegate {
         if track.title.is_empty() {
             return None;
         }
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("DooTube"));
+        let menu = ui::menu(mtm, "DooTube");
         // Dock menus don't validate their items, so titles and states are set here.
         menu.setAutoenablesItems(false);
         let heading = if track.artist.is_empty() {

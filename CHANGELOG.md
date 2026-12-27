@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.7 — 2026-12-27
+
+- Settings → Appearance → App font changes text across DooTube, including YouTube, YouTube Music and the Mini Player, without reloading. Choose System, Rounded, Serif, Sukhumvit Set (Thai), or a font installed on your Mac. Existing Mini Player font choices carry over; if a font is unavailable, DooTube uses System without forgetting your choice.
+- Appearance groups theme, toolbar and motion options and previews YouTube and Music separately. An invalid HEX value stays in the field with an explanation below it.
+- Search suggestions stay in place while you type, and Escape closes them without a late reply reopening them. The search focus outline appears immediately. An empty field shows up to eight recent searches from this session; use the arrow keys to choose one.
+- Mini Player puts artwork beside the track and its controls and fades the artwork separately. When nothing is playing, the last track has a labeled Continue Listening button. Controls stay visible and support keyboard navigation; Reduce Motion stops the playback bars immediately.
+- A small grip marks the hidden toolbar. YouTube and Music have full-width click targets with a sliding highlight, and toolbar buttons light up from the center. Reduce Motion keeps the state changes without the slides.
+- Settings switches show a dash for off and a checkmark for on. The thumb stretches toward the next state while held.
+- Up Next animates individual edits, and brief notices appear near the top of the window.
+
 ## 0.10.6 — 2026-12-24
 
 - Connecting Google for playlist tools no longer drops the sign-in reply when the browser sends it a moment late.

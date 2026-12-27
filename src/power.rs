@@ -1,4 +1,4 @@
-//! App-owned YouTube tools. Their message handler and replies exist only in an isolated world.
+//! App-owned web typography and YouTube tools, with messaging confined to an isolated world.
 use super::*;
 use serde_json::{Value, json};
 
@@ -25,22 +25,33 @@ const SOURCE: &str = concat!(
     "\nDT.start();})();"
 );
 pub(crate) fn install(controller: &WKUserContentController, mtm: MainThreadMarker) {
+    let world = world(mtm);
+    let font = settings::web_font(mtm);
+    let font_script = web::web_font_script(font.as_deref());
     unsafe {
-        controller.addUserScript(
-            &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                WKUserScript::alloc(mtm),
-                &ns(SOURCE),
-                WKUserScriptInjectionTime::AtDocumentEnd,
-                true,
-                &world(mtm),
+        for (source, time) in [
+            (
+                font_script.as_str(),
+                WKUserScriptInjectionTime::AtDocumentStart,
             ),
-        );
+            (SOURCE, WKUserScriptInjectionTime::AtDocumentEnd),
+        ] {
+            controller.addUserScript(
+                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &ns(source),
+                    time,
+                    true,
+                    &world,
+                ),
+            );
+        }
     }
 }
-fn eval(web: &WKWebView, code: String, mtm: MainThreadMarker) {
+pub(crate) fn eval(web: &WKWebView, code: &str, mtm: MainThreadMarker) {
     unsafe {
         web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
-            &ns(&code),
+            &ns(code),
             None,
             &world(mtm),
             None,
@@ -50,14 +61,14 @@ fn eval(web: &WKWebView, code: String, mtm: MainThreadMarker) {
 pub(crate) fn update(web: &WKWebView, mtm: MainThreadMarker) {
     eval(
         web,
-        format!("globalThis.DT?.settings({})", power_prefs::public()),
+        &format!("globalThis.DT?.settings({})", power_prefs::public()),
         mtm,
     );
 }
 fn reply(web: &WKWebView, token: &str, value: Value, mtm: MainThreadMarker) {
     eval(
         web,
-        format!("globalThis.DT?.resolve({}, {})", json!(token), value),
+        &format!("globalThis.DT?.resolve({}, {})", json!(token), value),
         mtm,
     );
 }
@@ -135,6 +146,24 @@ impl AppDelegate {
         web: &WKWebView,
         body: &AnyObject,
     ) {
+        let Some(text) = body
+            .downcast_ref::<NSString>()
+            .filter(|s| s.length() <= 2_000_000)
+        else {
+            return;
+        };
+        // Font reconciliation is read-only and also used on Music; the Watch tools
+        // below still require the desktop Watch pane and URL.
+        if text.isEqualToString(ns_string!("webFont")) {
+            if self.mode_of(web).is_some()
+                && main_frame_url(incoming).is_some_and(|url| web::is_web_font_page(&url))
+            {
+                let mtm = self.mtm();
+                let script = web::set_web_font_script(settings::web_font(mtm).as_deref());
+                eval(web, &script, mtm);
+            }
+            return;
+        }
         if self.mode_of(web) != Some(Mode::YouTube)
             || !main_frame_url(incoming).is_some_and(|url| desktop(&url))
         {
@@ -144,12 +173,6 @@ impl AppDelegate {
             .and_then(|url| url.absoluteString())
             .and_then(|s| Url::parse(&s.to_string()).ok())
             .filter(desktop)
-        else {
-            return;
-        };
-        let Some(text) = body
-            .downcast_ref::<NSString>()
-            .filter(|s| s.length() <= 2_000_000)
         else {
             return;
         };

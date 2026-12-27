@@ -554,6 +554,56 @@ pub fn set_prefs_script(prefs: PagePrefs) -> String {
     format!("window.__dootubeSetPrefs && window.__dootubeSetPrefs({prefs})")
 }
 
+const WEB_FONT_HOSTS: [&str; 4] = [
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+];
+
+// YouTube's /signin endpoint hands off to the Google account flow.
+const WEB_FONT_AUTH_ROUTES: [&str; 6] = [
+    "signin",
+    "signout",
+    "logout",
+    "login",
+    "servicelogin",
+    "account_login",
+];
+
+/// Only ordinary provider HTTPS pages can request the selected web font.
+pub fn is_web_font_page(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url
+            .host_str()
+            .is_some_and(|host| WEB_FONT_HOSTS.contains(&host))
+        && !url
+            .path_segments()
+            .and_then(|mut parts| parts.next())
+            .is_some_and(|route| {
+                WEB_FONT_AUTH_ROUTES
+                    .iter()
+                    .any(|auth| route.eq_ignore_ascii_case(auth))
+            })
+}
+
+/// Apply at document start, before the provider renders its text.
+pub fn web_font_script(font: Option<&str>) -> String {
+    let scope = serde_json::to_string(&(WEB_FONT_HOSTS, WEB_FONT_AUTH_ROUTES))
+        .expect("font scope serializes");
+    let font = serde_json::to_string(&font).expect("web font serializes");
+    format!("({})({scope}, {font})", include_str!("web_font.js"))
+}
+
+/// Refresh an existing document in the same isolated world as [`web_font_script`].
+pub fn set_web_font_script(font: Option<&str>) -> String {
+    let font = serde_json::to_string(&font).expect("web font serializes");
+    format!("globalThis.__dootubeSetWebFont?.({font})")
+}
+
 /// Document-start script: hides the site chrome DooTube replaces and reports audible playback.
 pub fn page_script(prefs: PagePrefs) -> String {
     let prefs = serde_json::to_string(&prefs).expect("prefs serialize");
@@ -1112,6 +1162,25 @@ pub fn sign_in_passkey_script() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_fonts_only_sync_on_provider_content_pages() {
+        let allowed = |url| is_web_font_page(&Url::parse(url).unwrap());
+        assert!(allowed("https://www.youtube.com/watch?v=example"));
+        assert!(allowed("https://music.youtube.com/library"));
+        assert!(allowed("https://m.youtube.com/shorts"));
+        assert!(allowed("https://youtube.com/"));
+        assert!(!allowed("https://accounts.google.com/ServiceLogin"));
+        assert!(!allowed(
+            "https://www.youtube.com/signin?action_handle_signin=true"
+        ));
+        assert!(!allowed("https://www.youtube.com/SignIn/"));
+        assert!(!allowed("https://www.youtube.com/logout"));
+        assert!(!allowed("https://www.youtube.com.example.org/"));
+        assert!(!allowed("https://www.youtube.com:444/"));
+        assert!(!allowed("https://user@music.youtube.com/"));
+        assert!(!allowed("http://music.youtube.com/"));
+    }
 
     #[test]
     fn page_script_message_payloads_parse() {

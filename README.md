@@ -8,10 +8,11 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.6](../../releases/tag/v0.10.6)
+## What's new in [0.10.7](../../releases/tag/v0.10.7)
 
-- Connecting Google for playlist tools no longer drops the sign-in reply when the browser sends it a moment late.
-- Searches that start with words such as “data:” or “file:” now search instead of being rejected as links.
+- Change the app font in Settings → Appearance, including text on YouTube and YouTube Music, without reloading.
+- Appearance previews each section separately. Search suggestions stay in place while you type and show your recent searches when the field is empty.
+- Mini Player keeps its controls visible and keyboard-accessible, with a labeled Continue Listening button when playback stops.
 
 ## YouTube tools in the Mac app
 
@@ -70,6 +71,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Music Pins**: press ⌘D on a YouTube Music album or playlist to pin or unpin it. Press ⌘K to find a pin by name, or search “Music Pins” for recent pins.
 - **Command palette** (⌘K): find commands, Music Pins, timestamp bookmarks, Music lyrics lines, saved videos, and lists.
 - **Theme color** (Settings → Appearance): pick a color or enter a six-digit HEX code and press Return. Choose Custom to reuse it after switching to a preset or Ambient. Ambient follows the current video or track, falling back to Crystal Cyan (`#38C7FF`).
+- **App font** (Settings → Appearance → Theme): use an installed font or choose System, Rounded, Serif, or Sukhumvit Set (Thai). It changes DooTube’s interface and the YouTube and YouTube Music pages immediately. macOS still draws system window titles and dialogs. Backups keep your choice even if the font isn’t installed on the destination Mac.
 - **Settings** (⌘,): start section, accent color (including Crystal Cyan and Cobalt), Reduce motion, background playback, Shorts, and more. Appearance lets you adjust toolbar spacing and show or hide Back/Forward, video actions, tool buttons (Audio-Only, Chapters, Lyrics), and the Up Next count.
 - **More playback tools** (Settings → Playback): SponsorBlock skipping, an A–B loop, frame capture, and play/pause shortcuts that work in any app.
 - **Now Playing**: the drawer offers Music controls while browsing YouTube. The Controls and Dock menus remain available.

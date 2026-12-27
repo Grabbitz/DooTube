@@ -51,7 +51,7 @@ impl AppDelegate {
         if let Some(button) = item.button(mtm) {
             button.setToolTip(Some(&ns(&heading)));
         }
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("YouTube Music"));
+        let menu = ui::menu(mtm, "YouTube Music");
         menu.setAutoenablesItems(false);
         let header = ui::menu_item(mtm, &heading, None, "", None);
         header.setEnabled(false);

@@ -2,8 +2,8 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSControlSize, NSFontWeightMedium, NSFontWeightSemibold,
-    NSPasteboard, NSPasteboardTypeString, NSScrollView, NSUserInterfaceItemIdentification,
+    NSAnimatablePropertyContainer, NSControlSize, NSPasteboard, NSPasteboardTypeString,
+    NSScrollView, NSUserInterfaceItemIdentification,
 };
 use objc2_foundation::NSUserDefaults;
 use serde::{Deserialize, Serialize};
@@ -524,13 +524,11 @@ impl AppDelegate {
 
         let drawer = ui::floating(mtm, 18.);
         let title = NSTextField::labelWithString(ns_string!("Chapters & Bookmarks"), mtm);
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(18., unsafe {
-            NSFontWeightSemibold
-        })));
+        typography::set(&title, 18., typography::Style::Semibold);
         title.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let subtitle = NSTextField::labelWithString(ns_string!(""), mtm);
-        subtitle.setFont(Some(&NSFont::systemFontOfSize(12.)));
+        typography::regular(&subtitle, 12.);
         subtitle.setTextColor(Some(&NSColor::secondaryLabelColor()));
         subtitle.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         subtitle.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -561,6 +559,7 @@ impl AppDelegate {
                 NSButton::buttonWithTitle_target_action(&ns(label), Some(self), Some(action), mtm)
             };
             btn.setControlSize(NSControlSize::Small);
+            typography::native(&btn);
             actions.addArrangedSubview(&btn);
         }
 
@@ -870,16 +869,14 @@ impl AppDelegate {
 
     fn add_section_header(&self, list: &NSStackView, title: &str) {
         let label = NSTextField::labelWithString(&ns(title), self.mtm());
-        label.setFont(Some(&NSFont::systemFontOfSize_weight(11., unsafe {
-            NSFontWeightSemibold
-        })));
+        typography::set(&label, 11., typography::Style::Semibold);
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         list.addArrangedSubview(&label);
     }
 
     fn add_empty_row(&self, list: &NSStackView, text: &str) {
         let label = NSTextField::wrappingLabelWithString(&ns(text), self.mtm());
-        label.setFont(Some(&NSFont::systemFontOfSize(12.)));
+        typography::regular(&label, 12.);
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         list.addArrangedSubview(&label);
     }
@@ -917,10 +914,7 @@ impl AppDelegate {
         row.addTrackingArea(&area);
         let row = row.into_super();
         let badge = NSTextField::labelWithString(&ns(time), mtm);
-        badge.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-            11.,
-            unsafe { NSFontWeightMedium },
-        )));
+        typography::set(&badge, 11., typography::Style::NumericMedium);
         let badge_color = if is_bookmark {
             cinema_bar::highlight_color()
         } else {
@@ -933,7 +927,7 @@ impl AppDelegate {
         button.setBordered(false);
         button.setTitle(&ns(title));
         button.setAlignment(objc2_app_kit::NSTextAlignment::Left);
-        button.setFont(Some(&NSFont::systemFontOfSize(13.)));
+        typography::regular(&button, 13.);
         button.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         button.setTranslatesAutoresizingMaskIntoConstraints(false);
         if let Some((id, sec)) = seek {

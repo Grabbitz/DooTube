@@ -1,8 +1,7 @@
 //! A small floating window with YouTube Music's track and controls. While it is open, Music
 //! keeps playing when the main window is closed, minimized, or hidden.
 //!
-//! Borderless and rounded, over the track's own artwork blurred behind glass. At rest it shows
-//! the track; under the pointer the title gives way to the controls. A thin bar shows and seeks
+//! Borderless and rounded, with the track above persistent controls. A thin bar shows and seeks
 //! the position. Dropped anywhere, it glides to the nearest screen corner.
 
 use super::*;
@@ -15,7 +14,11 @@ use objc2_quartz_core::kCAGravityResizeAspectFill;
 
 const WIDTH: f64 = 360.;
 const HEIGHT: f64 = 116.;
-const ART: f64 = 64.;
+const ART: f64 = 84.;
+const ART_RADIUS: f64 = 12.;
+const CONTROL_HEIGHT: f64 = 30.;
+const TRANSPORT_WIDTH: f64 = 34.;
+const RESUME_WIDTH: f64 = 152.;
 /// Gap kept between the Mini Player and the screen's edges when it settles in a corner.
 const MARGIN: f64 = 16.;
 
@@ -42,22 +45,12 @@ define_class!(
 );
 
 define_class!(
-    /// The Mini Player's content, telling the app when the pointer comes and goes.
+    /// Accept clicks even while the main window is inactive.
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     struct MiniHost;
 
     impl MiniHost {
-        #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
-            self.tell(sel!(miniPlayerEntered:));
-        }
-
-        #[unsafe(method(mouseExited:))]
-        fn mouse_exited(&self, _event: &NSEvent) {
-            self.tell(sel!(miniPlayerExited:));
-        }
-
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true
@@ -65,40 +58,48 @@ define_class!(
     }
 );
 
-impl MiniHost {
-    fn tell(&self, action: Sel) {
-        let app = NSApplication::sharedApplication(self.mtm());
-        unsafe { app.sendAction_to_from(action, None, Some(self)) };
-    }
-}
-
 pub(crate) struct MiniPlayer {
     pub panel: Retained<NSPanel>,
     host: Retained<NSView>,
     backdrop: Retained<NSView>,
     art: Retained<NSButton>,
+    art_tile: Retained<NSBox>,
     title: Retained<NSTextField>,
     artist: Retained<NSTextField>,
-    info: Retained<NSStackView>,
-    controls: Retained<NSStackView>,
     previous: Retained<NSButton>,
     play_pause: Retained<NSButton>,
+    primary_width: Retained<NSLayoutConstraint>,
     next: Retained<NSButton>,
     speed: Retained<NSButton>,
     lyrics: Retained<NSButton>,
-    close: Retained<NSButton>,
     time: Retained<NSTextField>,
     slider: Retained<NSSlider>,
+    body: Retained<NSStackView>,
+    progress: Retained<NSStackView>,
+    progress_width: Retained<NSLayoutConstraint>,
     eq: Retained<NSStackView>,
     eq_bars: Vec<Retained<NSBox>>,
-    /// The artwork image last drawn, so play/pause updates don't redraw it.
-    artwork_token: Cell<usize>,
+    /// Artwork identity, including which glyph stands in when no artwork is available.
+    artwork_token: Cell<Option<(usize, bool)>>,
 }
 
-fn label(mtm: MainThreadMarker, size: f64, weight: f64, color: &NSColor) -> Retained<NSTextField> {
+fn metadata_label(
+    mtm: MainThreadMarker,
+    size: f64,
+    style: typography::Style,
+    color: &NSColor,
+    line_height: f64,
+) -> Retained<NSTextField> {
     let field = NSTextField::labelWithString(ns_string!(""), mtm);
-    field.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
+    field.setTranslatesAutoresizingMaskIntoConstraints(false);
+    typography::set(&field, size, style);
+    // The primary face's intrinsic height can be too small for Thai marks or fallback glyphs.
+    field
+        .heightAnchor()
+        .constraintGreaterThanOrEqualToConstant(line_height)
+        .setActive(true);
     field.setTextColor(Some(color));
+    field.setMaximumNumberOfLines(1);
     field.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
     field.setContentCompressionResistancePriority_forOrientation(
         1.,
@@ -124,11 +125,12 @@ fn glyph_button(
     ));
     button.setContentTintColor(Some(&NSColor::whiteColor()));
     button.setToolTip(Some(&ns(description)));
+    button.setAccessibilityLabel(Some(&ns(description)));
+    button.setFocusRingType(objc2_app_kit::NSFocusRingType::Exterior);
     button.setTranslatesAutoresizingMaskIntoConstraints(false);
-    ui::activate(&[
-        button.widthAnchor().constraintEqualToConstant(size + 22.),
-        button.heightAnchor().constraintEqualToConstant(size + 14.),
-    ]);
+    ui::activate(&[button
+        .heightAnchor()
+        .constraintEqualToConstant(CONTROL_HEIGHT)]);
     button
 }
 
@@ -166,7 +168,7 @@ impl AppDelegate {
             panel.setTitle(ns_string!("Mini Player"));
             panel.setFloatingPanel(true);
             panel.setLevel(NSFloatingWindowLevel);
-            panel.setBecomesKeyOnlyIfNeeded(true);
+            panel.setBecomesKeyOnlyIfNeeded(false);
             panel.setHidesOnDeactivate(false);
             // Stays up when DooTube is hidden, like Picture in Picture.
             panel.setCanHide(false);
@@ -183,26 +185,14 @@ impl AppDelegate {
             );
 
             let host: Retained<MiniHost> = unsafe { msg_send![MiniHost::alloc(mtm), init] };
-            let area = unsafe {
-                objc2_app_kit::NSTrackingArea::initWithRect_options_owner_userInfo(
-                    objc2_app_kit::NSTrackingArea::alloc(),
-                    NSRect::ZERO,
-                    objc2_app_kit::NSTrackingAreaOptions::MouseEnteredAndExited
-                        | objc2_app_kit::NSTrackingAreaOptions::ActiveAlways
-                        | objc2_app_kit::NSTrackingAreaOptions::InVisibleRect,
-                    Some(&host),
-                    None,
-                )
-            };
-            host.addTrackingArea(&area);
             let host = host.into_super();
             host.setWantsLayer(true);
             if let Some(layer) = host.layer() {
-                layer.setCornerRadius(22.);
+                layer.setCornerRadius(18.);
                 layer.setMasksToBounds(true);
                 layer.setBorderWidth(1.);
                 layer.setBorderColor(Some(&cinema_bar::accent_alpha(0.35).CGColor()));
-                layer.setBackgroundColor(Some(&NSColor::blackColor().CGColor()));
+                layer.setBackgroundColor(Some(&cinema_bar::background_color().CGColor()));
             }
 
             // The artwork fills the window, blurred and dimmed behind the glass.
@@ -217,48 +207,72 @@ impl AppDelegate {
             glass.setMaterial(NSVisualEffectMaterial::HUDWindow);
             glass.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
             glass.setState(NSVisualEffectState::Active);
-            fill(&glass, &host);
-            let shade = ui::surface(mtm, 0., &NSColor::colorWithWhite_alpha(0., 0.22));
+            fill(&glass, &backdrop);
+            let shade = ui::surface(mtm, 0., &NSColor::colorWithWhite_alpha(0., 0.36));
             shade.setBorderWidth(0.);
-            fill(&shade, &host);
+            fill(&shade, &backdrop);
+            backdrop.setHidden(true);
 
+            let art_tile = ui::surface(mtm, ART_RADIUS, &cinema_bar::floating_color());
+            art_tile.setBorderWidth(0.);
             let art = NSButton::new(mtm);
             art.setBordered(false);
             art.setTitle(ns_string!(""));
             art.setImageScaling(NSImageScaling::ScaleNone);
+            art.setFocusRingType(objc2_app_kit::NSFocusRingType::Exterior);
+            art.setSymbolConfiguration(Some(
+                &NSImageSymbolConfiguration::configurationWithPointSize_weight(26., unsafe {
+                    objc2_app_kit::NSFontWeightMedium
+                }),
+            ));
             art.setToolTip(Some(ns_string!("Show YouTube Music")));
             art.setTranslatesAutoresizingMaskIntoConstraints(false);
             unsafe {
                 art.setTarget(Some(self));
                 art.setAction(Some(sel!(miniPlayerOpenSource:)));
             }
-            let title = label(mtm, 14., unsafe { objc2_app_kit::NSFontWeightSemibold }, &NSColor::whiteColor());
-            let artist = label(
+            let title = metadata_label(
+                mtm,
+                14.,
+                typography::Style::Semibold,
+                &NSColor::whiteColor(),
+                22.,
+            );
+            let artist = metadata_label(
                 mtm,
                 12.,
-                unsafe { objc2_app_kit::NSFontWeightRegular },
+                typography::Style::Regular,
                 &NSColor::colorWithWhite_alpha(1., 0.65),
+                19.,
             );
             let info = NSStackView::new(mtm);
             info.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             info.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
+            info.setDetachesHiddenViews(true);
             info.setSpacing(2.);
             info.addArrangedSubview(&title);
             info.addArrangedSubview(&artist);
             info.setTranslatesAutoresizingMaskIntoConstraints(false);
 
-            let previous = glyph_button(mtm, "backward.fill", "Previous", 16.);
-            let play_pause = glyph_button(mtm, "play.fill", "Play", 24.);
-            let next = glyph_button(mtm, "forward.fill", "Next", 16.);
+            let previous = glyph_button(mtm, "backward.fill", "Previous", 14.);
+            let play_pause = glyph_button(mtm, "play.fill", "Play", 13.);
+            play_pause.setWantsLayer(true);
+            if let Some(layer) = play_pause.layer() {
+                layer.setCornerRadius(8.);
+                layer.setBackgroundColor(Some(&cinema_bar::floating_color().CGColor()));
+            }
+            play_pause.setImageHugsTitle(true);
+            typography::set(&play_pause, 12., typography::Style::Semibold);
+            let primary_width = play_pause.widthAnchor().constraintEqualToConstant(TRANSPORT_WIDTH);
+            primary_width.setActive(true);
+            let next = glyph_button(mtm, "forward.fill", "Next", 14.);
             let speed = NSButton::new(mtm);
             speed.setBordered(false);
             speed.setTitle(ns_string!("1×"));
-            speed.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-                12.,
-                unsafe { objc2_app_kit::NSFontWeightSemibold },
-            )));
+            typography::set(&speed, 12., typography::Style::NumericSemibold);
             speed.setContentTintColor(Some(&NSColor::whiteColor()));
             speed.setToolTip(Some(ns_string!("Cycle playback speed")));
+            speed.setFocusRingType(objc2_app_kit::NSFocusRingType::Exterior);
             speed.setTranslatesAutoresizingMaskIntoConstraints(false);
             unsafe {
                 speed.setTarget(Some(self));
@@ -266,12 +280,15 @@ impl AppDelegate {
             }
             ui::activate(&[
                 speed.widthAnchor().constraintGreaterThanOrEqualToConstant(36.),
-                speed.heightAnchor().constraintEqualToConstant(28.),
+                speed.heightAnchor().constraintEqualToConstant(CONTROL_HEIGHT),
             ]);
             let lyrics = glyph_button(mtm, "quote.bubble", "Music Lyrics", 14.);
             let controls = NSStackView::new(mtm);
             controls.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-            controls.setSpacing(6.);
+            controls.setAlignment(objc2_app_kit::NSLayoutAttribute::CenterY);
+            // Detach hidden controls so their fixed sizes don't affect the row.
+            controls.setDetachesHiddenViews(true);
+            controls.setSpacing(4.);
             controls.setTranslatesAutoresizingMaskIntoConstraints(false);
             for (button, action) in [
                 (&previous, sel!(miniPlayerPrevious:)),
@@ -286,24 +303,24 @@ impl AppDelegate {
                 controls.addArrangedSubview(button);
             }
             controls.addArrangedSubview(&speed);
-            controls.setAlphaValue(0.);
+            for button in [&previous, &next, &lyrics] {
+                button.widthAnchor().constraintEqualToConstant(32.).setActive(true);
+            }
 
-            let close = glyph_button(mtm, "xmark.circle.fill", "Close Mini Player", 13.);
+            let close = glyph_button(mtm, "xmark", "Close Mini Player", 10.);
+            close.widthAnchor().constraintEqualToConstant(CONTROL_HEIGHT).setActive(true);
             close.setContentTintColor(Some(&NSColor::colorWithWhite_alpha(1., 0.7)));
             unsafe {
                 close.setTarget(Some(self));
                 close.setAction(Some(sel!(toggleMiniPlayer:)));
             }
-            close.setAlphaValue(0.);
 
             let time = NSTextField::labelWithString(ns_string!(""), mtm);
-            time.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-                10.5,
-                unsafe { objc2_app_kit::NSFontWeightMedium },
-            )));
+            typography::set(&time, 10.5, typography::Style::NumericMedium);
             time.setTextColor(Some(&NSColor::colorWithWhite_alpha(1., 0.65)));
             time.setAlignment(objc2_app_kit::NSTextAlignment::Right);
             time.setTranslatesAutoresizingMaskIntoConstraints(false);
+            time.widthAnchor().constraintGreaterThanOrEqualToConstant(92.).setActive(true);
 
             let slider = NSSlider::new(mtm);
             slider.setMinValue(0.);
@@ -312,6 +329,7 @@ impl AppDelegate {
             slider.setControlSize(NSControlSize::Mini);
             slider.setTrackFillColor(Some(&cinema_bar::accent_alpha(1.)));
             slider.setToolTip(Some(ns_string!("Drag to seek")));
+            slider.setAccessibilityLabel(Some(ns_string!("Playback position")));
             slider.setTranslatesAutoresizingMaskIntoConstraints(false);
             unsafe {
                 slider.setTarget(Some(self));
@@ -337,55 +355,52 @@ impl AppDelegate {
             for bar in &eq_bars {
                 eq.addArrangedSubview(bar);
             }
+            controls.addArrangedSubview(&eq);
             eq.setHidden(true);
 
-            for view in [&art as &NSView, &info, &controls, &time, &slider, &close, &eq] {
+            let progress = NSStackView::new(mtm);
+            progress.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+            progress.setAlignment(objc2_app_kit::NSLayoutAttribute::CenterY);
+            progress.setTranslatesAutoresizingMaskIntoConstraints(false);
+            progress.setSpacing(8.);
+            progress.addArrangedSubview(&slider);
+            progress.addArrangedSubview(&time);
+
+            let body = NSStackView::new(mtm);
+            body.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+            body.setAlignment(objc2_app_kit::NSLayoutAttribute::Leading);
+            body.setSpacing(4.);
+            body.setTranslatesAutoresizingMaskIntoConstraints(false);
+            body.addArrangedSubview(&info);
+            body.addArrangedSubview(&controls);
+            body.addArrangedSubview(&progress);
+
+            // Keep the tile above the backdrop and behind the artwork button.
+            for view in [&art_tile as &NSView, &art, &body, &close] {
                 host.addSubview(view);
             }
             ui::activate(&[
                 art.leadingAnchor()
-                    .constraintEqualToAnchor_constant(&host.leadingAnchor(), 14.),
-                art.topAnchor()
-                    .constraintEqualToAnchor_constant(&host.topAnchor(), 12.),
+                    .constraintEqualToAnchor_constant(&host.leadingAnchor(), 12.),
+                art.centerYAnchor().constraintEqualToAnchor(&host.centerYAnchor()),
                 art.widthAnchor().constraintEqualToConstant(ART),
                 art.heightAnchor().constraintEqualToConstant(ART),
-                info.leadingAnchor()
-                    .constraintEqualToAnchor_constant(&art.trailingAnchor(), 14.),
-                info.trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -34.),
-                info.centerYAnchor()
-                    .constraintEqualToAnchor(&art.centerYAnchor()),
-                eq.trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -14.),
-                eq.bottomAnchor()
-                    .constraintEqualToAnchor_constant(&time.topAnchor(), -4.),
-                controls
-                    .centerXAnchor()
-                    .constraintEqualToAnchor(&info.centerXAnchor()),
-                controls
-                    .centerYAnchor()
-                    .constraintEqualToAnchor(&art.centerYAnchor()),
-                close
-                    .topAnchor()
-                    .constraintEqualToAnchor_constant(&host.topAnchor(), 2.),
-                close
-                    .trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -2.),
-                time.trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -14.),
-                time.bottomAnchor()
-                    .constraintEqualToAnchor_constant(&slider.topAnchor(), -2.),
-                slider
-                    .leadingAnchor()
-                    .constraintEqualToAnchor_constant(&host.leadingAnchor(), 14.),
-                slider
-                    .trailingAnchor()
-                    .constraintEqualToAnchor_constant(&host.trailingAnchor(), -14.),
-                slider
-                    .bottomAnchor()
-                    .constraintEqualToAnchor_constant(&host.bottomAnchor(), -6.),
+                art_tile.leadingAnchor().constraintEqualToAnchor(&art.leadingAnchor()),
+                art_tile.trailingAnchor().constraintEqualToAnchor(&art.trailingAnchor()),
+                art_tile.topAnchor().constraintEqualToAnchor(&art.topAnchor()),
+                art_tile.bottomAnchor().constraintEqualToAnchor(&art.bottomAnchor()),
+                body.leadingAnchor().constraintEqualToAnchor_constant(&art.trailingAnchor(), 12.),
+                body.trailingAnchor().constraintEqualToAnchor_constant(&host.trailingAnchor(), -16.),
+                body.centerYAnchor().constraintEqualToAnchor(&host.centerYAnchor()),
+                info.widthAnchor().constraintEqualToAnchor_constant(&body.widthAnchor(), -24.),
+                close.topAnchor().constraintEqualToAnchor_constant(&host.topAnchor(), 4.),
+                close.trailingAnchor().constraintEqualToAnchor_constant(&host.trailingAnchor(), -4.),
             ]);
+            let progress_width = progress.widthAnchor().constraintEqualToAnchor(&body.widthAnchor());
+            progress_width.setActive(true);
             panel.setContentView(Some(&host));
+            panel.setAutorecalculatesKeyViewLoop(true);
+            panel.setInitialFirstResponder(Some(&play_pause));
             panel.setFrameAutosaveName(ns_string!("DooTubeMiniPlayer.v2"));
             if !panel.setFrameUsingName(ns_string!("DooTubeMiniPlayer.v2")) {
                 // First time: the bottom-right corner, like Picture in Picture.
@@ -397,21 +412,23 @@ impl AppDelegate {
                 host,
                 backdrop,
                 art,
+                art_tile,
                 title,
                 artist,
-                info,
-                controls,
                 previous,
                 play_pause,
+                primary_width,
                 next,
                 speed,
                 lyrics,
-                close,
                 time,
                 slider,
+                body,
+                progress,
+                progress_width,
                 eq,
                 eq_bars,
-                artwork_token: Cell::new(usize::MAX),
+                artwork_token: Cell::new(None),
             }
         })
     }
@@ -453,7 +470,7 @@ impl AppDelegate {
         }
         let mini = self.mini_player();
         self.update_mini_player();
-        mini.panel.orderFront(None);
+        mini.panel.makeKeyAndOrderFront(None);
         motion::scale_in(&mini.host, 0.94, 0., -10.);
     }
 
@@ -570,13 +587,7 @@ impl AppDelegate {
         };
         if is_playing == mini.eq.isHidden() {
             mini.eq.setHidden(!is_playing);
-            for (bar, period) in mini.eq_bars.iter().zip([0.85, 1.2, 0.72]) {
-                if is_playing {
-                    motion::pulse_height(bar, 0.25, period);
-                } else {
-                    motion::stop(bar);
-                }
-            }
+            self.sync_mini_motion();
         }
         let (title_text, artist_text, name, description, image) = match source {
             MiniSource::YouTube => {
@@ -621,14 +632,9 @@ impl AppDelegate {
             MiniSource::ResumeMusic => {
                 let saved = self.last_music_track().borrow();
                 let last = saved.as_ref().unwrap();
-                let detail = if last.artist.is_empty() {
-                    "Continue Listening".to_owned()
-                } else {
-                    format!("Continue Listening · {}", last.artist)
-                };
                 (
                     last.title.clone(),
-                    detail,
+                    last.artist.clone(),
                     "play.fill",
                     "Continue Listening",
                     None,
@@ -643,8 +649,32 @@ impl AppDelegate {
         mini.next.setHidden(resuming);
         mini.lyrics.setHidden(source != MiniSource::Music);
         mini.speed.setHidden(source != MiniSource::YouTube);
-        mini.time.setHidden(resuming);
-        mini.slider.setHidden(resuming);
+        if resuming != (mini.primary_width.constant() == RESUME_WIDTH) {
+            // Drop the cross-view width constraint before removing the progress row,
+            // and restore it only after both views are back in the same hierarchy.
+            if resuming {
+                mini.progress_width.setActive(false);
+                mini.progress.removeFromSuperview();
+            } else {
+                mini.body.addArrangedSubview(&mini.progress);
+                mini.progress_width.setActive(true);
+            }
+            mini.primary_width.setConstant(if resuming {
+                RESUME_WIDTH
+            } else {
+                TRANSPORT_WIDTH
+            });
+            mini.play_pause.setTitle(if resuming {
+                ns_string!("Continue Listening")
+            } else {
+                ns_string!("")
+            });
+            mini.play_pause.setImagePosition(if resuming {
+                objc2_app_kit::NSCellImagePosition::ImageLeading
+            } else {
+                objc2_app_kit::NSCellImagePosition::ImageOnly
+            });
+        }
         if source == MiniSource::YouTube {
             let pb = ivars.youtube_playback.borrow();
             let rate = if pb.rate > 0. { pb.rate } else { 1. };
@@ -658,18 +688,25 @@ impl AppDelegate {
                 .setImage(ui::symbol("gobackward.15", "Back 15 seconds").as_deref());
             mini.previous
                 .setToolTip(Some(ns_string!("Back 15 seconds")));
+            mini.previous
+                .setAccessibilityLabel(Some(ns_string!("Back 15 seconds")));
             mini.next
                 .setImage(ui::symbol("goforward.15", "Forward 15 seconds").as_deref());
             mini.next.setToolTip(Some(ns_string!("Forward 15 seconds")));
+            mini.next
+                .setAccessibilityLabel(Some(ns_string!("Forward 15 seconds")));
             mini.time
                 .setStringValue(&ns(&format_time_pair(pb.position, pb.duration)));
         } else {
             mini.previous
                 .setImage(ui::symbol("backward.fill", "Previous").as_deref());
             mini.previous.setToolTip(Some(ns_string!("Previous")));
+            mini.previous
+                .setAccessibilityLabel(Some(ns_string!("Previous")));
             mini.next
                 .setImage(ui::symbol("forward.fill", "Next").as_deref());
             mini.next.setToolTip(Some(ns_string!("Next")));
+            mini.next.setAccessibilityLabel(Some(ns_string!("Next")));
         }
         let tip = match source {
             MiniSource::YouTube => ns_string!("Show YouTube"),
@@ -681,12 +718,15 @@ impl AppDelegate {
         mini.play_pause
             .setImage(ui::symbol(name, description).as_deref());
         mini.play_pause.setToolTip(Some(&ns(description)));
+        mini.play_pause
+            .setAccessibilityLabel(Some(&ns(description)));
         let token = image
             .as_deref()
             .map_or(0, |image| image as *const NSImage as usize);
+        let token = Some((token, token == 0 && source == MiniSource::YouTube));
         if mini.artwork_token.replace(token) != token {
             let shown = match image.as_deref() {
-                Some(image) => Some(ui::rounded_image(image, ART, 12.)),
+                Some(image) => Some(ui::rounded_image(image, ART, ART_RADIUS)),
                 None => ui::symbol(
                     if source == MiniSource::YouTube {
                         "waveform"
@@ -696,13 +736,20 @@ impl AppDelegate {
                     "No artwork",
                 ),
             };
+            mini.backdrop.setHidden(image.is_none());
+            if mini.panel.isVisible() {
+                motion::crossfade(&mini.art, 0.24);
+                if image.is_some() {
+                    motion::crossfade(&mini.backdrop, 0.36);
+                }
+            }
             mini.art.setImage(shown.as_deref());
-            mini.art.setContentTintColor(Some(&NSColor::whiteColor()));
+            mini.art
+                .setContentTintColor(Some(&NSColor::colorWithWhite_alpha(0.94, 0.8)));
             if let Some(layer) = mini.backdrop.layer() {
                 let contents = image.as_deref().map(AsRef::<AnyObject>::as_ref);
                 unsafe { layer.setContents(contents) };
             }
-            motion::crossfade(&mini.host, 0.4);
         }
     }
 
@@ -711,6 +758,11 @@ impl AppDelegate {
             return;
         };
         mini.slider.setTrackFillColor(Some(&motion::color(rgb, 1.)));
+        let fill = cinema_bar::floating_color();
+        mini.art_tile.setFillColor(&fill);
+        if let Some(layer) = mini.play_pause.layer() {
+            layer.setBackgroundColor(Some(&fill.CGColor()));
+        }
         let border = motion::color(rgb, 0.35);
         motion::border_transition(&mini.host, &border, 0.38);
         if let Some(layer) = mini.host.layer() {
@@ -722,31 +774,19 @@ impl AppDelegate {
         }
     }
 
-    /// The pointer came over the Mini Player (`true`) or left it: the title gives way to the
-    /// controls and back.
-    pub(crate) fn mini_player_hover(&self, inside: bool) {
+    pub(crate) fn sync_mini_motion(&self) {
         let Some(mini) = self.ivars().mini_player.get() else {
             return;
         };
-        let (info, controls, close, eq) = (
-            mini.info.clone(),
-            mini.controls.clone(),
-            mini.close.clone(),
-            mini.eq.clone(),
-        );
-        motion::animate(
-            0.16,
-            false,
-            move || {
-                info.animator().setAlphaValue(if inside { 0. } else { 1. });
-                eq.animator().setAlphaValue(if inside { 0. } else { 1. });
-                controls
-                    .animator()
-                    .setAlphaValue(if inside { 1. } else { 0. });
-                close.animator().setAlphaValue(if inside { 1. } else { 0. });
-            },
-            || {},
-        );
+        for (bar, period) in mini.eq_bars.iter().zip([0.85, 1.2, 0.72]) {
+            if mini.eq.isHidden() || motion::reduced() {
+                if let Some(layer) = bar.layer() {
+                    layer.removeAnimationForKey(ns_string!("pulse"));
+                }
+            } else {
+                motion::pulse_height(bar, 0.25, period);
+            }
+        }
     }
 
     /// Music's position, reported about once a second while it plays.
@@ -769,16 +809,27 @@ impl AppDelegate {
             return;
         };
         // Not while the knob is held, or the bar would pull it back.
-        if !mini.panel.isVisible() || mini.slider.isHidden() || NSEvent::pressedMouseButtons() != 0
-        {
+        if !mini.panel.isVisible() || NSEvent::pressedMouseButtons() != 0 {
             return;
         }
         if duration.is_finite() && duration > 0. {
-            mini.slider
-                .setDoubleValue((position / duration).clamp(0., 1.));
+            let fraction = (position / duration).clamp(0., 1.);
+            let advance = (fraction - mini.slider.doubleValue()) * duration;
+            if !motion::reduced() && advance > 0. && advance <= 2. {
+                let slider = mini.slider.clone();
+                motion::animate(
+                    0.32,
+                    false,
+                    move || slider.animator().setDoubleValue(fraction),
+                    || {},
+                );
+            } else {
+                mini.slider.setDoubleValue(fraction);
+            }
             mini.time
                 .setStringValue(&ns(&format_time_pair(position, duration)));
         } else {
+            mini.slider.setDoubleValue(0.);
             mini.time.setStringValue(ns_string!(""));
         }
     }

@@ -6,11 +6,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor,
-    NSCompositingOperation, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView,
-    NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraint, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem,
-    NSStackView, NSTableCellView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView,
+    NSCompositingOperation, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView, NSImage,
+    NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraint,
+    NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem, NSStackView,
+    NSTableCellView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString,
@@ -18,7 +17,7 @@ use objc2_foundation::{
 use objc2_quartz_core::{CALayer, CAMediaTiming, CAShapeLayer, kCALineCapRound, kCALineJoinRound};
 use std::cell::{Cell, RefCell};
 
-use crate::motion;
+use crate::{motion, typography};
 
 pub fn ns(text: &str) -> Retained<NSString> {
     NSString::from_str(text)
@@ -122,6 +121,12 @@ pub fn menu_item(
     item
 }
 
+pub fn menu(mtm: MainThreadMarker, title: &str) -> Retained<NSMenu> {
+    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns(title));
+    typography::menu(&menu);
+    menu
+}
+
 /// Adds a titled submenu to `main`; `None` entries become separators.
 pub fn add_menu(
     mtm: MainThreadMarker,
@@ -140,7 +145,7 @@ pub fn submenu(
     title: &str,
     items: Vec<Option<Retained<NSMenuItem>>>,
 ) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
-    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns(title));
+    let menu = menu(mtm, title);
     for item in items {
         match item {
             Some(item) => menu.addItem(&item),
@@ -321,16 +326,14 @@ pub fn saved_cell(
     }
     let text = label(mtm, title);
     text.setMaximumNumberOfLines(2);
-    text.setFont(Some(&NSFont::systemFontOfSize_weight(14., unsafe {
-        NSFontWeightSemibold
-    })));
+    typography::set(&text, 14., typography::Style::Semibold);
     let kind = if symbol_name == "music.note" {
         "Music"
     } else {
         "YouTube"
     };
     let detail = label(mtm, kind);
-    detail.setFont(Some(&NSFont::systemFontOfSize(11.)));
+    typography::regular(&detail, 11.);
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let detail_text = match progress {
         Some(progress) if progress > 0. => {
@@ -478,7 +481,7 @@ pub fn hint_cell(mtm: MainThreadMarker, text: &str) -> Retained<NSView> {
     let field = label(mtm, text);
     field.setMaximumNumberOfLines(3);
     field.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-    field.setFont(Some(&NSFont::systemFontOfSize(13.)));
+    typography::regular(&field, 13.);
     field.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let icon = NSImageView::new(mtm);
     icon.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -541,16 +544,16 @@ impl Placeholder {
         icon.setSymbolConfiguration(Some(&config));
         icon.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         let title = NSTextField::labelWithString(&ns(""), mtm);
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(17., unsafe {
-            NSFontWeightSemibold
-        })));
+        typography::set(&title, 17., typography::Style::Semibold);
         title.setAlignment(NSTextAlignment::Center);
         let detail = NSTextField::wrappingLabelWithString(&ns(""), mtm);
+        typography::native(&detail);
         detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
         detail.setAlignment(NSTextAlignment::Center);
         detail.setPreferredMaxLayoutWidth(320.);
         let retry =
             unsafe { NSButton::buttonWithTitle_target_action(&ns("Try Again"), None, None, mtm) };
+        typography::native(&retry);
         let root = NSStackView::new(mtm);
         root.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         root.setSpacing(8.);
@@ -674,17 +677,15 @@ pub fn notice_symbol(text: &str) -> (&'static str, bool) {
 
 impl Notice {
     pub fn new(mtm: MainThreadMarker) -> Self {
-        let root = surface(mtm, 14., &crate::cinema_bar::floating_color());
+        let root = surface(mtm, 19., &crate::cinema_bar::floating_color());
         let label = NSTextField::wrappingLabelWithString(&ns(""), mtm);
-        label.setPreferredMaxLayoutWidth(440.);
+        label.setPreferredMaxLayoutWidth(380.);
         // The empty glass behind pulls inward harder than wrapping text pushes out by default.
         label.setContentCompressionResistancePriority_forOrientation(
             750.,
             objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
         );
-        label.setFont(Some(&NSFont::systemFontOfSize_weight(13., unsafe {
-            objc2_app_kit::NSFontWeightMedium
-        })));
+        typography::set(&label, 13., typography::Style::Medium);
         label.setTranslatesAutoresizingMaskIntoConstraints(false);
         let icon = NSImageView::new(mtm);
         icon.setSymbolConfiguration(Some(
@@ -699,6 +700,7 @@ impl Notice {
         close.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
         close.setTranslatesAutoresizingMaskIntoConstraints(false);
         let undo = unsafe { NSButton::buttonWithTitle_target_action(&ns("Undo"), None, None, mtm) };
+        typography::native(&undo);
         undo.setToolTip(Some(&ns("Restore the removed video")));
         undo.setHidden(true);
         let buttons = NSStackView::new(mtm);
@@ -747,8 +749,7 @@ impl Notice {
         }
     }
 
-    /// Shows `text` with its glyph in the accent (or amber for a warning), springing up from
-    /// below when the notice wasn't already showing.
+    /// Expand from the top edge; replace an existing message in place.
     pub fn show(&self, text: &str) {
         let (name, warning) = notice_symbol(text);
         self.icon.setImage(symbol(name, "").as_deref());
@@ -763,9 +764,10 @@ impl Notice {
         self.root.setAlphaValue(1.);
         self.root.setHidden(false);
         if appearing {
-            crate::motion::scale_in(&self.root, 0.96, 0., -14.);
+            self.root.layoutSubtreeIfNeeded();
+            motion::scale_in(&self.root, 0.88, 0., 7.);
         } else {
-            crate::motion::pop(&self.icon);
+            motion::crossfade(&self.root, 0.13);
         }
     }
 
@@ -774,6 +776,7 @@ impl Notice {
         if self.root.isHidden() {
             return;
         }
+        motion::shrink_notice(&self.root);
         let (root, fading) = (self.root.clone(), self.root.clone());
         crate::motion::animate(
             0.15,
@@ -804,6 +807,7 @@ impl AutoNextNotice {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let root = surface(mtm, 14., &crate::cinema_bar::floating_color());
         let label = NSTextField::wrappingLabelWithString(&ns(""), mtm);
+        typography::native(&label);
         label.setPreferredMaxLayoutWidth(350.);
         // The empty glass behind pulls inward harder than wrapping text pushes out by default.
         label.setContentCompressionResistancePriority_forOrientation(
@@ -818,6 +822,7 @@ impl AutoNextNotice {
         cancel.setKeyEquivalent(&ns("\u{1b}"));
         cancel.setKeyEquivalentModifierMask(objc2_app_kit::NSEventModifierFlags::empty());
         for button in [&play, &cancel] {
+            typography::native(button);
             button.setTranslatesAutoresizingMaskIntoConstraints(false);
         }
         let bar = surface(mtm, 1.5, &crate::cinema_bar::accent_alpha(0.95));
@@ -946,11 +951,9 @@ impl NowPlayingCard {
         artwork.setToolTip(Some(&ns("Show YouTube Music")));
         artwork.setTranslatesAutoresizingMaskIntoConstraints(false);
         let title = label(mtm, "");
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(13., unsafe {
-            NSFontWeightSemibold
-        })));
+        typography::set(&title, 13., typography::Style::Semibold);
         let artist = label(mtm, "");
-        artist.setFont(Some(&NSFont::systemFontOfSize(11.)));
+        typography::regular(&artist, 11.);
         artist.setTextColor(Some(&NSColor::secondaryLabelColor()));
         for field in [&title, &artist] {
             // Long names truncate instead of widening the sidebar.
@@ -1116,22 +1119,22 @@ pub const TOGGLE_WIDTH: f64 = 44.;
 const TOGGLE_HEIGHT: f64 = 24.;
 const TOGGLE_PAD: f64 = 3.;
 const TOGGLE_KNOB: f64 = TOGGLE_HEIGHT - TOGGLE_PAD * 2.;
-/// How much longer the knob gets while it is held.
-const TOGGLE_STRETCH: f64 = 5.;
+/// The knob reaches toward its destination while held, keeping the outside edge fixed.
+const TOGGLE_STRETCH: f64 = 4.;
 
 pub(crate) struct ToggleLayers {
     track: Retained<CALayer>,
-    /// The accent, which waits behind the knob and grows into the whole track.
     fill: Retained<CALayer>,
     knob: Retained<CALayer>,
-    /// A tick that draws itself on the knob, so "on" is not told by color alone.
+    /// The dash gives way to a drawn check, independent of accent color.
+    dash: Retained<CALayer>,
     tick: Retained<CAShapeLayer>,
     hovered: Cell<bool>,
     pressed: Cell<bool>,
 }
 
 objc2::define_class!(
-    /// A pill switch: the knob slides over, spreading the accent along the track, and is ticked.
+    /// An AppKit switch with a sliding, two-state thumb.
     #[unsafe(super(NSButton, objc2_app_kit::NSControl, NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ToggleLayers]
@@ -1146,7 +1149,7 @@ objc2::define_class!(
         #[unsafe(method(setState:))]
         fn set_state(&self, state: objc2_foundation::NSInteger) {
             let _: () = unsafe { objc2::msg_send![super(self), setState: state] };
-            self.sync_visuals(motion::SLIDE);
+            self.sync_visuals(motion::SELECT);
         }
 
         // A click, Space, or performClick: flips the cell without calling `setState:`; this is the
@@ -1154,7 +1157,7 @@ objc2::define_class!(
         #[unsafe(method(sendAction:to:))]
         fn send_action(&self, action: Option<Sel>, target: Option<&AnyObject>) -> bool {
             self.ivars().pressed.set(false);
-            self.sync_visuals(motion::SLIDE);
+            self.sync_visuals(motion::SELECT);
             unsafe { objc2::msg_send![super(self), sendAction: action, to: target] }
         }
 
@@ -1200,6 +1203,7 @@ impl ToggleSwitch {
             track: CALayer::new(),
             fill: CALayer::new(),
             knob: CALayer::new(),
+            dash: CALayer::new(),
             tick: CAShapeLayer::new(),
             hovered: Cell::new(false),
             pressed: Cell::new(false),
@@ -1225,25 +1229,40 @@ impl ToggleSwitch {
             track,
             fill,
             knob,
+            dash,
             tick,
             ..
         } = switch.ivars();
         track.setFrame(frame);
         track.setCornerRadius(TOGGLE_HEIGHT / 2.);
+        track.setBorderWidth(1.);
+        // Slide a fixed-size fill behind the thumb; the track clips both ends.
+        track.setMasksToBounds(true);
+        fill.setBounds(frame);
+        fill.setCornerRadius(TOGGLE_HEIGHT / 2.);
         track.addSublayer(fill);
+        let circle = NSRect::new(NSPoint::ZERO, NSSize::new(TOGGLE_KNOB, TOGGLE_KNOB));
+        let center = NSPoint::new(TOGGLE_KNOB / 2., TOGGLE_KNOB / 2.);
+        knob.setBounds(circle);
         knob.setCornerRadius(TOGGLE_KNOB / 2.);
-        knob.setShadowOpacity(0.25);
-        knob.setShadowRadius(2.);
+        knob.setShadowPath(Some(
+            &NSBezierPath::bezierPathWithOvalInRect(circle).CGPath(),
+        ));
+        knob.setShadowOpacity(0.22);
+        knob.setShadowRadius(1.5);
         knob.setShadowOffset(NSSize::new(0., 1.));
+        dash.setBounds(NSRect::new(NSPoint::ZERO, NSSize::new(7., 2.)));
+        dash.setPosition(center);
+        dash.setCornerRadius(1.);
+        dash.setBackgroundColor(Some(&crate::cinema_bar::raised_color().CGColor()));
+        knob.addSublayer(dash);
         let path = NSBezierPath::new();
         path.moveToPoint(NSPoint::new(5.2, 9.4));
         path.lineToPoint(NSPoint::new(7.9, 12.1));
         path.lineToPoint(NSPoint::new(12.9, 6.4));
         tick.setPath(Some(&path.CGPath()));
-        tick.setBounds(NSRect::new(
-            NSPoint::new(0., 0.),
-            NSSize::new(TOGGLE_KNOB, TOGGLE_KNOB),
-        ));
+        tick.setBounds(circle);
+        tick.setPosition(center);
         tick.setFillColor(None);
         tick.setLineWidth(2.);
         tick.setLineCap(unsafe { kCALineCapRound });
@@ -1281,62 +1300,73 @@ impl ToggleSwitch {
         switch
     }
 
-    /// Moves every layer to the current state over `duration`, from wherever it is on screen.
     fn sync_visuals(&self, duration: f64) {
         let ToggleLayers {
             track,
             fill,
             knob,
+            dash,
             tick,
             hovered,
             pressed,
         } = self.ivars();
         let on = self.state() == objc2_app_kit::NSControlStateValueOn;
-        let accent = crate::cinema_bar::accent_alpha(1.).CGColor();
-        let track_alpha = if hovered.get() { 0.34 } else { 0.22 };
-        let knob_width = TOGGLE_KNOB + if pressed.get() { TOGGLE_STRETCH } else { 0. };
-        let (knob_x, knob_color) = if on {
-            (
-                TOGGLE_WIDTH - TOGGLE_PAD - knob_width,
-                crate::cinema_bar::background_color(),
-            )
+        let accent = crate::cinema_bar::accent_alpha(1.);
+        let hot = hovered.get() || pressed.get();
+        let edge = if hot {
+            accent.colorWithAlphaComponent(0.85)
         } else {
-            (TOGGLE_PAD, NSColor::whiteColor())
+            NSColor::labelColor().colorWithAlphaComponent(0.12)
         };
-        // One point inside the resting knob, so no accent shows around its edge.
-        let hidden = TOGGLE_KNOB - 2.;
-        let fill_rect = if on {
-            track.bounds()
+        let rail = NSColor::labelColor().colorWithAlphaComponent(if hot { 0.34 } else { 0.22 });
+        let thumb = if on {
+            crate::cinema_bar::background_color()
         } else {
-            NSRect::new(
-                NSPoint::new(TOGGLE_PAD + 1., TOGGLE_PAD + 1.),
-                NSSize::new(hidden, hidden),
-            )
+            NSColor::whiteColor()
+        };
+        let stretch = if pressed.get() && !motion::reduced() {
+            TOGGLE_STRETCH
+        } else {
+            0.
+        };
+        let inset = (TOGGLE_HEIGHT + stretch) / 2.;
+        let x = if on { TOGGLE_WIDTH - inset } else { inset };
+        let duration = if self.window().is_some() {
+            duration
+        } else {
+            0.
         };
         motion::layers(duration, || {
-            track.setBackgroundColor(Some(
-                &NSColor::secondaryLabelColor()
-                    .colorWithAlphaComponent(track_alpha)
-                    .CGColor(),
-            ));
-            fill.setBackgroundColor(Some(&accent));
-            fill.setFrame(fill_rect);
-            fill.setCornerRadius(fill_rect.size.height / 2.);
-            knob.setBackgroundColor(Some(&knob_color.CGColor()));
-            knob.setFrame(NSRect::new(
-                NSPoint::new(knob_x, TOGGLE_PAD),
-                NSSize::new(knob_width, TOGGLE_KNOB),
-            ));
-            tick.setStrokeColor(Some(&accent));
-            tick.setPosition(NSPoint::new(knob_width / 2., TOGGLE_KNOB / 2.));
+            track.setBackgroundColor(Some(&rail.CGColor()));
+            track.setBorderColor(Some(&edge.CGColor()));
+            fill.setBackgroundColor(Some(&accent.CGColor()));
+            let fill_x = if on {
+                TOGGLE_WIDTH / 2.
+            } else {
+                -TOGGLE_WIDTH / 2.
+            };
+            fill.setPosition(NSPoint::new(fill_x, TOGGLE_HEIGHT / 2.));
+            knob.setBackgroundColor(Some(&thumb.CGColor()));
+            knob.setPosition(NSPoint::new(x, TOGGLE_HEIGHT / 2.));
+            motion::scale(knob, 1. + stretch / TOGGLE_KNOB, 1.);
+            dash.setOpacity(if on { 0. } else { 0.65 });
+            tick.setStrokeColor(Some(&accent.CGColor()));
             tick.setStrokeEnd(if on { 1. } else { 0. });
         });
+    }
+
+    pub(crate) fn finish_motion(&self) {
+        let layers = self.ivars();
+        for layer in [&layers.track, &layers.fill, &layers.knob, &layers.dash] {
+            layer.removeAllAnimations();
+        }
+        layers.tick.removeAllAnimations();
     }
 }
 
 /// Refreshes the accent tint of `control` when it is a [`ToggleSwitch`].
 pub fn sync_toggle_accent(control: &objc2_app_kit::NSControl) {
     if let Some(switch) = control.downcast_ref::<ToggleSwitch>() {
-        switch.sync_visuals(motion::SLIDE);
+        switch.sync_visuals(motion::SELECT);
     }
 }

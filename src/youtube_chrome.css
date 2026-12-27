@@ -2,7 +2,7 @@
  * DooTube's native bar replaces YouTube's website masthead (search, account, logo).
  * YouTube's own guide (Home, Shorts, Subscriptions, You) stays, as on youtube.com.
  * Hide Shorts also filters the guide when enabled.
- * The official player, its controls, branding, ads, captions, and page content are untouched.
+ * These rules don't change the official player, its controls, branding, ads, or captions.
  */
 #masthead-container {
   display: none !important;

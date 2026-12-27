@@ -74,6 +74,9 @@ impl AppDelegate {
         let changed = cinema_bar::accent() != rgb;
         if changed && let Some(bar) = ivars.bar.get() {
             bar.set_accent(rgb);
+            if let Some(preview) = ivars.appearance_preview.get() {
+                preview.update();
+            }
             bar.set_saved(self.save_state_for_current());
             if let Some(pane) = self.pane(Mode::YouTube)
                 && pane.loaded.get()
@@ -110,8 +113,10 @@ impl AppDelegate {
             panel.drawer.setBorderColor(&border);
         }
         self.tint_mini_player(rgb);
-        for (_, control) in ivars.settings_controls.borrow().iter() {
-            ui::sync_toggle_accent(control);
+        if changed {
+            for (_, control) in ivars.settings_controls.borrow().iter() {
+                ui::sync_toggle_accent(control);
+            }
         }
     }
 
