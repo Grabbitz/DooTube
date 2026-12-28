@@ -79,6 +79,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 - **Picture in Picture** (⌃⌘P). Keeps playing while the app is hidden.
 - **Playback speed up to 4×** (⌥⌘. / ⌥⌘,), kept for the next video. ⌥⌘0 returns to normal.
 - **Dock badge** shows how many videos are in Up Next.
+- **Crash log**: if DooTube quits from an internal error, the reason is in `~/Library/Logs/DooTube/crash.log`. It stays on your Mac; attach it when you report a bug.
 
 | Shortcut | Action |
 | --- | --- |

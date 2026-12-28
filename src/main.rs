@@ -7,6 +7,7 @@ mod beta;
 mod bookmarks;
 mod cinema_bar;
 mod core;
+mod crash_log;
 mod effects;
 mod google_domains;
 mod lifecycle;
@@ -1544,6 +1545,7 @@ fn on_main(then: impl FnOnce(&AppDelegate) + Send + 'static) {
 }
 
 fn main() {
+    crash_log::install();
     let mtm = MainThreadMarker::new().expect("AppKit requires main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- If DooTube crashes from an internal error, the reason is saved to `~/Library/Logs/DooTube/crash.log`. It stays on your Mac.
+
 ## 0.10.7 — 2026-12-27
 
 - Settings → Appearance → App font changes text across DooTube, including YouTube, YouTube Music and the Mini Player, without reloading. Choose System, Rounded, Serif, Sukhumvit Set (Thai), or a font installed on your Mac. Existing Mini Player font choices carry over; if a font is unavailable, DooTube uses System without forgetting your choice.
