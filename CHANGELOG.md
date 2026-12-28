@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.8 — 2026-12-28
 
 - If DooTube crashes from an internal error, the reason is saved to `~/Library/Logs/DooTube/crash.log`. It stays on your Mac.
 
