@@ -1,9 +1,9 @@
-use objc2::{AllocAnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFontWeightMedium,
     NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSLayoutConstraint,
     NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView, NSTextAlignment,
-    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -669,18 +669,7 @@ fn mode_button(mtm: MainThreadMarker, title: &str, icon: &str) -> Retained<NSBut
 /// An icon button's click target, which lights up under the pointer.
 fn hover_pill(mtm: MainThreadMarker, button: &NSButton) -> Retained<HoverBox> {
     let pill = HoverBox::new(mtm);
-    let area = unsafe {
-        NSTrackingArea::initWithRect_options_owner_userInfo(
-            NSTrackingArea::alloc(),
-            NSRect::ZERO,
-            NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::ActiveInKeyWindow
-                | NSTrackingAreaOptions::InVisibleRect,
-            Some(&pill),
-            None,
-        )
-    };
-    pill.addTrackingArea(&area);
+    ui::add_hover_tracking(&pill, &pill);
     pill.setBoxType(NSBoxType::Custom);
     pill.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
     pill.setBorderWidth(0.);

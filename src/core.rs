@@ -1,5 +1,6 @@
 use crate::google_domains::{GOOGLE_DOMAINS, GOOGLE_EXACT_HOSTS};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -538,6 +539,65 @@ pub fn is_plain_video_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// An exact 11-character YouTube video ID.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// First four hex digits of `input`'s SHA-256 digest (used by SponsorBlock and DeArrow).
+pub fn sha256_prefix4(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    format!("{:02x}{:02x}", digest[0], digest[1])
+}
+
+/// Validates and parses an HTTPS (or loopback HTTP) service endpoint without credentials, query, or fragment.
+pub fn parse_service_endpoint(value: &str) -> Result<Url, String> {
+    if value != value.trim()
+        || value.len() > 2048
+        || value.contains(['?', '#'])
+        || value.chars().any(char::is_control)
+    {
+        return Err("Invalid service endpoint.".into());
+    }
+    let authority = value
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+        .unwrap_or("");
+    if authority.contains('@') {
+        return Err("Service endpoint must use HTTPS or HTTP on loopback, without credentials, query, or fragment.".into());
+    }
+    let url = Url::parse(value).map_err(|_| "Invalid service endpoint.")?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.host_str().is_none()
+        || !(url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
+    {
+        return Err("Service endpoint must use HTTPS or HTTP on loopback, without credentials, query, or fragment.".into());
+    }
+    Ok(url)
+}
+
+/// Formats whole seconds as `M:SS` or `H:MM:SS`.
+pub fn format_clock(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
 }
 
 /// A file name for a captured frame of `title` at `seconds`: no path separators or other
@@ -1304,5 +1364,33 @@ mod tests {
         });
         assert_eq!(fs::read(folder.join(name)).unwrap(), b"original");
         fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn shared_validation_and_formatting_helpers() {
+        assert_eq!(sha256_prefix4("abc"), "ba78");
+        assert!(is_video_id("dQw4w9WgXcQ"));
+        assert!(!is_video_id("short"));
+        assert!(!is_video_id("dQw4w9WgXcQx"));
+        assert!(!is_video_id("dQw4w9WgX/Q"));
+
+        assert!(parse_service_endpoint("https://example.com/v1/chat/completions").is_ok());
+        assert!(parse_service_endpoint("http://localhost:11434/v1/chat/completions").is_ok());
+        assert!(parse_service_endpoint("http://127.0.0.1:8080/v1").is_ok());
+        assert!(parse_service_endpoint("http://[::1]:8080/v1").is_ok());
+        for bad in [
+            "http://example.com",
+            "https://user:pass@example.com",
+            "https://@example.com",
+            " https://example.com/v1 ",
+            "https://example.com/v1?a=1",
+            "https://example.com/v1#frag",
+        ] {
+            assert!(parse_service_endpoint(bad).is_err(), "{bad}");
+        }
+
+        assert_eq!(format_clock(0), "0:00");
+        assert_eq!(format_clock(75), "1:15");
+        assert_eq!(format_clock(3723), "1:02:03");
     }
 }

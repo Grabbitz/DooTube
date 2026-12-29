@@ -1,7 +1,6 @@
 //! Local shortcuts to YouTube Music album and playlist pages.
 
 use super::*;
-use objc2_foundation::NSUserDefaults;
 use serde::{Deserialize, Serialize};
 
 const KEY: &str = "MusicPins";
@@ -48,19 +47,11 @@ fn collection_url(url: &Url) -> Option<Url> {
 }
 
 pub(crate) fn saved() -> Result<Vec<MusicPin>, serde_json::Error> {
-    NSUserDefaults::standardUserDefaults()
-        .stringForKey(&ns(KEY))
-        .map_or_else(
-            || Ok(Vec::new()),
-            |value| serde_json::from_str(&value.to_string()),
-        )
+    settings::load_json::<Vec<MusicPin>>(KEY).map(Option::unwrap_or_default)
 }
 
 pub(crate) fn replace_all(pins: &[MusicPin]) {
-    let data = serde_json::to_string(pins).expect("Music Pins contain only strings");
-    unsafe {
-        NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&*ns(&data)), &ns(KEY));
-    }
+    settings::save_json(KEY, pins);
 }
 
 pub(crate) fn validate_backup(value: &serde_json::Value) -> Result<Vec<MusicPin>, String> {
@@ -191,10 +182,7 @@ impl AppDelegate {
             return;
         };
         if let Some(message) = edit(&mut pins) {
-            let data = serde_json::to_string(&pins).expect("Music Pins contain only strings");
-            unsafe {
-                NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&*ns(&data)), &ns(KEY))
-            };
+            settings::save_json(KEY, &pins);
             self.show_notice(message);
         }
     }

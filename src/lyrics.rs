@@ -36,8 +36,7 @@ pub(crate) fn filter_lyrics(text: &str, query: &str) -> Vec<String> {
 }
 
 pub(crate) struct LyricsPanel {
-    pub scrim: Retained<NSBox>,
-    pub drawer: Retained<NSBox>,
+    pub shell: ui::DrawerShell,
     pub song_title: Retained<NSTextField>,
     pub song_artist: Retained<NSTextField>,
     pub search: Retained<NSSearchField>,
@@ -45,49 +44,30 @@ pub(crate) struct LyricsPanel {
     pub lines_stack: Retained<NSStackView>,
     pub body: Retained<NSTextField>,
     pub source: Retained<NSTextField>,
-    pub open: Cell<bool>,
     line_views: RefCell<Vec<Retained<NSTextField>>>,
     rendered_key: RefCell<String>,
     last_active: Cell<Option<usize>>,
 }
 
-define_class!(
-    #[unsafe(super(NSView, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    struct FlippedLyricsView;
-    impl FlippedLyricsView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-    }
-);
-
 impl AppDelegate {
     pub(crate) fn build_lyrics_panel(&self, content: &NSView, container: &NSView) -> LyricsPanel {
         let mtm = self.mtm();
-        let scrim = NSBox::new(mtm);
-        scrim.setBoxType(NSBoxType::Custom);
-        scrim.setTitlePosition(NSTitlePosition::NoTitle);
-        scrim.setBorderWidth(0.);
-        scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
-        scrim.setCornerRadius(window::PAGE_RADIUS);
-        scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let dismiss = NSButton::new(mtm);
-        dismiss.setTitle(ns_string!(""));
-        dismiss.setBordered(false);
-        dismiss.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            dismiss.setTarget(Some(self));
-            dismiss.setAction(Some(sel!(toggleLyrics:)));
-        }
-        scrim.addSubview(&dismiss);
-        content.addSubview(&scrim);
-
-        let drawer = ui::floating(mtm, 18.);
-        let heading = NSTextField::labelWithString(ns_string!("Lyrics"), mtm);
-        typography::set(&heading, 18., typography::Style::Semibold);
-        heading.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let shell = ui::DrawerShell::new(
+            mtm,
+            content,
+            container,
+            self.as_ref(),
+            ui::DrawerConfig {
+                width: 360.,
+                title: "Lyrics",
+                title_size: 18.,
+                title_inset: 18.,
+                close_tooltip: "Close Lyrics",
+                close_size: 40.,
+                close_action: sel!(toggleLyrics:),
+                constrain_title_trailing: false,
+            },
+        );
 
         let copy = NSButton::new(mtm);
         copy.setTitle(ns_string!(""));
@@ -111,19 +91,6 @@ impl AppDelegate {
             refresh.setAction(Some(sel!(refreshLyrics:)));
         }
 
-        let close = NSButton::new(mtm);
-        close.setTitle(ns_string!(""));
-        close.setImage(ui::symbol("xmark", "Close Lyrics").as_deref());
-        close.setBordered(false);
-        close.setToolTip(Some(ns_string!("Close Lyrics")));
-        close.setKeyEquivalent(&ns("\u{1b}"));
-        close.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
-        close.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            close.setTarget(Some(self));
-            close.setAction(Some(sel!(toggleLyrics:)));
-        }
-
         let song_title = NSTextField::labelWithString(ns_string!("No song playing"), mtm);
         typography::set(&song_title, 14., typography::Style::Medium);
         song_title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
@@ -145,9 +112,7 @@ impl AppDelegate {
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let doc: Retained<FlippedLyricsView> =
-            unsafe { msg_send![FlippedLyricsView::alloc(mtm), init] };
-        let doc = doc.into_super();
+        let doc = ui::FlippedView::new(mtm).into_super();
         doc.setTranslatesAutoresizingMaskIntoConstraints(false);
 
         let lines_stack = NSStackView::new(mtm);
@@ -177,130 +142,69 @@ impl AppDelegate {
         doc.addSubview(&stack);
         scroll.setDocumentView(Some(&doc));
 
-        drawer.addSubview(&heading);
-        drawer.addSubview(&copy);
-        drawer.addSubview(&refresh);
-        drawer.addSubview(&close);
-        drawer.addSubview(&song_title);
-        drawer.addSubview(&song_artist);
-        drawer.addSubview(&search);
-        drawer.addSubview(&scroll);
-        content.addSubview(&drawer);
+        shell.drawer.addSubview(&copy);
+        shell.drawer.addSubview(&refresh);
+        shell.drawer.addSubview(&song_title);
+        shell.drawer.addSubview(&song_artist);
+        shell.drawer.addSubview(&search);
+        shell.drawer.addSubview(&scroll);
 
         ui::activate(&[
-            scrim
-                .topAnchor()
-                .constraintEqualToAnchor(&container.topAnchor()),
-            scrim
-                .leadingAnchor()
-                .constraintEqualToAnchor(&container.leadingAnchor()),
-            scrim
-                .trailingAnchor()
-                .constraintEqualToAnchor(&container.trailingAnchor()),
-            scrim
-                .bottomAnchor()
-                .constraintEqualToAnchor(&container.bottomAnchor()),
-            dismiss
-                .topAnchor()
-                .constraintEqualToAnchor(&scrim.topAnchor()),
-            dismiss
-                .leadingAnchor()
-                .constraintEqualToAnchor(&scrim.leadingAnchor()),
-            dismiss
-                .trailingAnchor()
-                .constraintEqualToAnchor(&scrim.trailingAnchor()),
-            dismiss
-                .bottomAnchor()
-                .constraintEqualToAnchor(&scrim.bottomAnchor()),
-            drawer
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&container.topAnchor(), 4.),
-            drawer
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&container.trailingAnchor(), -10.),
-            drawer
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&container.bottomAnchor(), -10.),
-            drawer.widthAnchor().constraintEqualToConstant(360.),
-            heading
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&drawer.topAnchor(), 18.),
-            heading
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
             copy.centerYAnchor()
-                .constraintEqualToAnchor(&heading.centerYAnchor()),
+                .constraintEqualToAnchor(&shell.title.centerYAnchor()),
             copy.trailingAnchor()
                 .constraintEqualToAnchor_constant(&refresh.leadingAnchor(), -2.),
             copy.widthAnchor().constraintEqualToConstant(32.),
             copy.heightAnchor().constraintEqualToConstant(32.),
             refresh
                 .centerYAnchor()
-                .constraintEqualToAnchor(&heading.centerYAnchor()),
+                .constraintEqualToAnchor(&shell.title.centerYAnchor()),
             refresh
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&close.leadingAnchor(), -4.),
+                .constraintEqualToAnchor_constant(&shell.close.leadingAnchor(), -4.),
             refresh.widthAnchor().constraintEqualToConstant(34.),
             refresh.heightAnchor().constraintEqualToConstant(34.),
-            close
-                .centerYAnchor()
-                .constraintEqualToAnchor(&heading.centerYAnchor()),
-            close
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -8.),
-            close.widthAnchor().constraintEqualToConstant(40.),
-            close.heightAnchor().constraintEqualToConstant(40.),
             song_title
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&heading.bottomAnchor(), 8.),
+                .constraintEqualToAnchor_constant(&shell.title.bottomAnchor(), 8.),
             song_title
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 18.),
             song_title
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -18.),
             song_artist
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&song_title.bottomAnchor(), 2.),
             song_artist
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 18.),
             song_artist
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -18.),
             search
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&song_artist.bottomAnchor(), 10.),
             search
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 16.),
             search
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -16.),
             scroll
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&search.bottomAnchor(), 12.),
             scroll
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 16.),
             scroll
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -16.),
             scroll
                 .bottomAnchor()
-                .constraintEqualToAnchor_constant(&drawer.bottomAnchor(), -16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.bottomAnchor(), -16.),
             doc.widthAnchor()
                 .constraintEqualToAnchor(&scroll.contentView().widthAnchor()),
-            stack.topAnchor().constraintEqualToAnchor(&doc.topAnchor()),
-            stack
-                .leadingAnchor()
-                .constraintEqualToAnchor(&doc.leadingAnchor()),
-            stack
-                .trailingAnchor()
-                .constraintEqualToAnchor(&doc.trailingAnchor()),
-            stack
-                .bottomAnchor()
-                .constraintEqualToAnchor(&doc.bottomAnchor()),
             lines_stack
                 .widthAnchor()
                 .constraintEqualToAnchor(&stack.widthAnchor()),
@@ -310,13 +214,10 @@ impl AppDelegate {
                 .widthAnchor()
                 .constraintEqualToAnchor(&stack.widthAnchor()),
         ]);
-
-        drawer.setHidden(true);
-        scrim.setHidden(true);
+        ui::pin_edges(&stack, &doc);
 
         LyricsPanel {
-            scrim,
-            drawer,
+            shell,
             song_title,
             song_artist,
             search,
@@ -324,7 +225,6 @@ impl AppDelegate {
             lines_stack,
             body,
             source,
-            open: Cell::new(false),
             line_views: RefCell::new(Vec::new()),
             rendered_key: RefCell::new(String::new()),
             last_active: Cell::new(None),
@@ -335,7 +235,7 @@ impl AppDelegate {
         self.ivars()
             .lyrics_panel
             .get()
-            .is_some_and(|panel| panel.open.get())
+            .is_some_and(|panel| panel.shell.open.get())
     }
 
     pub(crate) fn is_lyrics_field(&self, object: &AnyObject) -> bool {
@@ -349,7 +249,7 @@ impl AppDelegate {
         let Some(panel) = self.ivars().lyrics_panel.get() else {
             return;
         };
-        if visible == panel.open.get() {
+        if visible == panel.shell.open.get() {
             return;
         }
         if visible {
@@ -357,43 +257,19 @@ impl AppDelegate {
             self.set_bookmarks_visible(false);
             self.hide_suggestions();
         }
-        panel.open.set(visible);
+        panel.shell.open.set(visible);
         if !visible {
             self.next_lyrics_generation();
         }
         if visible {
-            for view in [panel.scrim.as_ref() as &NSView, panel.drawer.as_ref()] {
-                motion::reset(view);
-                view.setAlphaValue(1.);
-                view.setHidden(false);
-            }
-            motion::fade_in(&panel.scrim, 0.18);
-            motion::spring_in(&panel.drawer, 36., 0.);
+            panel.shell.animate_open(36.);
             self.refresh_lyrics_panel();
             self.request_music_lyrics(true);
         } else {
-            let scrim = panel.scrim.clone();
-            let drawer = panel.drawer.clone();
-            let fading_scrim = scrim.clone();
-            let done_drawer = drawer.clone();
             let this = self.retain();
-            motion::slide_out(drawer.as_ref(), 24., 0., 0.14, move || {
-                if !this.lyrics_visible() {
-                    scrim.setHidden(true);
-                    done_drawer.setHidden(true);
-                }
-                motion::reset(done_drawer.as_ref());
-                scrim.setAlphaValue(1.);
-                done_drawer.setAlphaValue(1.);
-            });
-            motion::animate(
-                0.14,
-                false,
-                move || {
-                    fading_scrim.animator().setAlphaValue(0.);
-                },
-                || {},
-            );
+            panel
+                .shell
+                .animate_close(24., move || this.lyrics_visible());
         }
     }
 
@@ -415,7 +291,7 @@ impl AppDelegate {
     }
 
     fn next_lyrics_generation(&self) -> u64 {
-        let generation = &self.ivars().lyrics_generation;
+        let generation = &self.ivars().media.lyrics_generation;
         let next = generation.get().wrapping_add(1);
         generation.set(next);
         next
@@ -423,7 +299,7 @@ impl AppDelegate {
 
     pub(crate) fn reset_lyrics(&self) {
         self.next_lyrics_generation();
-        self.ivars().lyrics.replace(LyricsState::default());
+        self.ivars().media.lyrics.replace(LyricsState::default());
         if self.lyrics_visible() {
             self.refresh_lyrics_panel();
         }
@@ -431,11 +307,11 @@ impl AppDelegate {
 
     pub(crate) fn advance_lyrics(&self, seconds: f64) {
         let position = (seconds * 1000.) as u64;
-        self.ivars().lyrics_position.set(position);
+        self.ivars().media.lyrics_position.set(position);
         if !self.lyrics_visible() {
             return;
         }
-        let mut state = self.ivars().lyrics.borrow_mut();
+        let mut state = self.ivars().media.lyrics.borrow_mut();
         if state.times.is_empty() {
             return;
         }
@@ -452,7 +328,7 @@ impl AppDelegate {
 
     pub(crate) fn on_lyrics_message(&self, report: web::LyricsReport) {
         let ivars = self.ivars();
-        let track = ivars.track.borrow();
+        let track = ivars.media.track.borrow();
         if track.title != report.title
             || track.artist != report.artist
             || track.video_id != report.video_id
@@ -489,7 +365,7 @@ impl AppDelegate {
             synced: report.synced,
             active_line: report.active_line,
         };
-        *self.ivars().lyrics.borrow_mut() = state;
+        *self.ivars().media.lyrics.borrow_mut() = state;
         self.refresh_lyrics_panel();
     }
 
@@ -507,7 +383,7 @@ impl AppDelegate {
             on_main(move |this| {
                 let ivars = this.ivars();
                 // Recheck consent and track identity before contacting another service.
-                if generation != ivars.lyrics_generation.get()
+                if generation != ivars.media.lyrics_generation.get()
                     || !this.lyrics_visible()
                     || !settings::flag(settings::EXTRA_LYRICS)
                 {
@@ -517,14 +393,14 @@ impl AppDelegate {
                     this.lookup_lyrics(generation, Provider::Ovh, title, artist, duration);
                     return;
                 }
-                let mut state = ivars.lyrics.borrow_mut();
+                let mut state = ivars.media.lyrics.borrow_mut();
                 if let Some(hit) = result {
                     state.text = hit.text;
                     state.source = hit.source.to_owned();
                     state.synced = !hit.times.is_empty();
                     state.active_line = hit
                         .times
-                        .partition_point(|&t| t <= ivars.lyrics_position.get())
+                        .partition_point(|&t| t <= ivars.media.lyrics_position.get())
                         .checked_sub(1);
                     state.times = hit.times;
                     state.status = "ready".into();
@@ -538,7 +414,7 @@ impl AppDelegate {
     }
 
     pub(crate) fn copy_lyrics(&self) {
-        let text = self.ivars().lyrics.borrow().text.clone();
+        let text = self.ivars().media.lyrics.borrow().text.clone();
         if text.trim().is_empty() {
             self.show_notice("No lyrics loaded to copy.");
             return;
@@ -556,8 +432,8 @@ impl AppDelegate {
         let Some(panel) = self.ivars().lyrics_panel.get() else {
             return;
         };
-        let state = self.ivars().lyrics.borrow().clone();
-        let track = self.ivars().track.borrow().clone();
+        let state = self.ivars().media.lyrics.borrow().clone();
+        let track = self.ivars().media.track.borrow().clone();
         let title = if !track.title.is_empty() {
             track.title
         } else if !state.title.is_empty() {

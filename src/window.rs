@@ -1,7 +1,6 @@
 //! Window construction.
 
 use super::*;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSTrackingArea, NSTrackingAreaOptions};
 use objc2_quartz_core::CAAutoresizingMask;
 
 /// Corners of the page card, and of the dimming a drawer lays over it.
@@ -73,18 +72,7 @@ impl AppDelegate {
         // Calls a hidden toolbar; the page starts below it, so it never covers a control.
         let edge = NSView::new(mtm);
         edge.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                NSTrackingAreaOptions::MouseEnteredAndExited
-                    | NSTrackingAreaOptions::ActiveInKeyWindow
-                    | NSTrackingAreaOptions::InVisibleRect,
-                Some(self),
-                None,
-            )
-        };
-        edge.addTrackingArea(&area);
+        ui::add_hover_tracking(&edge, self.as_ref());
         let grip = ui::surface(mtm, 1.5, &NSColor::colorWithWhite_alpha(0.9, 0.42));
         grip.setBorderWidth(0.);
         edge.addSubview(&grip);
@@ -201,49 +189,25 @@ impl AppDelegate {
                 .centerYAnchor()
                 .constraintEqualToAnchor(&container.centerYAnchor()),
         ]);
-        let scrim = NSBox::new(mtm);
-        scrim.setBoxType(NSBoxType::Custom);
-        scrim.setTitlePosition(NSTitlePosition::NoTitle);
-        scrim.setBorderWidth(0.);
-        scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
-        scrim.setCornerRadius(PAGE_RADIUS);
-        scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let dismiss = NSButton::new(mtm);
-        dismiss.setTitle(ns_string!(""));
-        dismiss.setBordered(false);
-        dismiss.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            dismiss.setTarget(Some(self));
-            dismiss.setAction(Some(sel!(toggleQueue:)));
-        }
-        scrim.addSubview(&dismiss);
-        content.addSubview(&scrim);
-
-        // A floating panel, inset from the window edge, rather than a full-height drawer.
-        let drawer = ui::floating(mtm, 18.);
-        let title = NSTextField::labelWithString(ns_string!("Up Next"), mtm);
-        title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
-        typography::set(&title, 20., typography::Style::Semibold);
-        title.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let close = NSButton::new(mtm);
-        close.setTitle(ns_string!(""));
-        close.setImage(ui::symbol("xmark", "Close Up Next").as_deref());
-        close.setBordered(false);
-        close.setToolTip(Some(ns_string!("Close Up Next")));
-        close.setKeyEquivalent(&ns("\u{1b}"));
-        close.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
-        close.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            close.setTarget(Some(self));
-            close.setAction(Some(sel!(toggleQueue:)));
-        }
+        let queue_drawer = ui::DrawerShell::new(
+            mtm,
+            &content,
+            &container,
+            self.as_ref(),
+            ui::DrawerConfig {
+                width: 340.,
+                title: "Up Next",
+                title_size: 20.,
+                title_inset: 20.,
+                close_tooltip: "Close Up Next",
+                close_size: 44.,
+                close_action: sel!(toggleQueue:),
+                constrain_title_trailing: true,
+            },
+        );
         let sidebar = self.build_sidebar();
         sidebar.setTranslatesAutoresizingMaskIntoConstraints(false);
-        drawer.addSubview(&title);
-        self.ivars().queue_title.set(title.clone()).ok();
-        drawer.addSubview(&close);
-        drawer.addSubview(&sidebar);
-        content.addSubview(&drawer);
+        queue_drawer.drawer.addSubview(&sidebar);
         content.addSubview(&notice.root);
         let notice_top = notice
             .root
@@ -280,76 +244,20 @@ impl AppDelegate {
                 .root
                 .widthAnchor()
                 .constraintLessThanOrEqualToAnchor_constant(&container.widthAnchor(), -40.),
+            sidebar
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&queue_drawer.title.bottomAnchor(), 14.),
+            sidebar
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&queue_drawer.drawer.leadingAnchor(), 16.),
+            sidebar
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&queue_drawer.drawer.trailingAnchor(), -16.),
+            sidebar
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&queue_drawer.drawer.bottomAnchor(), -16.),
         ]);
-        ui::activate(&[
-            scrim
-                .topAnchor()
-                .constraintEqualToAnchor(&container.topAnchor()),
-            scrim
-                .leadingAnchor()
-                .constraintEqualToAnchor(&container.leadingAnchor()),
-            scrim
-                .trailingAnchor()
-                .constraintEqualToAnchor(&container.trailingAnchor()),
-            scrim
-                .bottomAnchor()
-                .constraintEqualToAnchor(&container.bottomAnchor()),
-            dismiss
-                .topAnchor()
-                .constraintEqualToAnchor(&scrim.topAnchor()),
-            dismiss
-                .leadingAnchor()
-                .constraintEqualToAnchor(&scrim.leadingAnchor()),
-            dismiss
-                .trailingAnchor()
-                .constraintEqualToAnchor(&scrim.trailingAnchor()),
-            dismiss
-                .bottomAnchor()
-                .constraintEqualToAnchor(&scrim.bottomAnchor()),
-            drawer
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&container.topAnchor(), 4.),
-            drawer
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&container.trailingAnchor(), -10.),
-            drawer
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&container.bottomAnchor(), -10.),
-            drawer.widthAnchor().constraintEqualToConstant(340.),
-            title
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&drawer.topAnchor(), 20.),
-            title
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 20.),
-            title
-                .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&close.leadingAnchor(), -4.),
-            close
-                .centerYAnchor()
-                .constraintEqualToAnchor(&title.centerYAnchor()),
-            close
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -8.),
-            close.widthAnchor().constraintEqualToConstant(44.),
-            close.heightAnchor().constraintEqualToConstant(44.),
-            sidebar
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&title.bottomAnchor(), 14.),
-            sidebar
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
-            sidebar
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
-            sidebar
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&drawer.bottomAnchor(), -16.),
-        ]);
-        drawer.setHidden(true);
-        scrim.setHidden(true);
-        self.ivars().queue_panel.set(drawer).ok();
-        self.ivars().queue_scrim.set(scrim).ok();
+        self.ivars().queue_drawer.set(queue_drawer).ok();
         let bookmarks_panel = self.build_bookmarks_panel(&content, &container);
         self.ivars().bookmarks_panel.set(bookmarks_panel).ok();
         let lyrics_panel = self.build_lyrics_panel(&content, &container);
@@ -397,6 +305,19 @@ impl AppDelegate {
         }
     }
 
+    pub(crate) fn queue_visible(&self) -> bool {
+        self.ivars()
+            .queue_drawer
+            .get()
+            .is_some_and(|shell| shell.open.get())
+    }
+
+    pub(crate) fn close_all_drawers(&self) {
+        self.set_queue_visible(false);
+        self.set_bookmarks_visible(false);
+        self.set_lyrics_visible(false);
+    }
+
     pub(crate) fn set_queue_visible(&self, visible: bool) {
         if visible {
             self.cancel_auto_next();
@@ -404,39 +325,15 @@ impl AppDelegate {
             self.set_lyrics_visible(false);
         }
         let ivars = self.ivars();
-        let was_visible = ivars.queue_open.replace(visible);
-        let (Some(panel), Some(scrim)) = (ivars.queue_panel.get(), ivars.queue_scrim.get()) else {
+        let Some(shell) = ivars.queue_drawer.get() else {
             return;
         };
+        let was_visible = shell.open.replace(visible);
         if visible && !was_visible {
-            // Springs in from the right edge while the scrim fades up.
-            for view in [panel as &NSView, scrim] {
-                motion::reset(view);
-                view.setAlphaValue(1.);
-                view.setHidden(false);
-            }
-            motion::spring_in(panel, 44., 0.);
-            motion::fade_in(scrim, 0.18);
+            shell.animate_open(44.);
         } else if !visible && was_visible {
-            let (panel, scrim, this) = (panel.clone(), scrim.clone(), self.retain());
-            let (done_panel, done_scrim) = (panel.clone(), scrim.clone());
-            motion::slide_out(panel.as_ref(), 28., 0., 0.14, move || {
-                if !this.ivars().queue_open.get() {
-                    done_panel.setHidden(true);
-                    done_scrim.setHidden(true);
-                }
-                motion::reset(done_panel.as_ref());
-                done_panel.setAlphaValue(1.);
-                done_scrim.setAlphaValue(1.);
-            });
-            motion::animate(
-                0.14,
-                false,
-                move || {
-                    scrim.animator().setAlphaValue(0.);
-                },
-                || {},
-            );
+            let this = self.retain();
+            shell.animate_close(28., move || this.queue_visible());
         }
         if visible {
             if let (Some(window), Some(table)) = (ivars.window.get(), ivars.sidebar.get()) {

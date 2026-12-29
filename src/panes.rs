@@ -47,12 +47,12 @@ impl AppDelegate {
         if mode != self.ivars().mode.get() {
             self.cancel_auto_next();
         }
-        if mode != self.ivars().mode.get() && self.ivars().fullscreen_mode.get().is_some() {
+        if mode != self.ivars().mode.get() && self.ivars().fullscreen.mode.get().is_some() {
             self.exit_video_fullscreen(false);
         }
         let ivars = self.ivars();
         if ivars.mode.replace(mode) != mode
-            && let Some(preview) = ivars.appearance_preview.get()
+            && let Some(preview) = ivars.settings_ui.appearance_preview.get()
         {
             preview.set_mode(mode);
         }
@@ -64,9 +64,7 @@ impl AppDelegate {
                 "youtube"
             },
         );
-        self.set_queue_visible(false);
-        self.set_bookmarks_visible(false);
-        self.set_lyrics_visible(false);
+        self.close_all_drawers();
         if let Some(bar) = ivars.bar.get() {
             bar.set_mode(mode, true);
             let field = &bar.search;
@@ -102,28 +100,28 @@ impl AppDelegate {
         self.remember_music_track(&track);
         let artwork = track.artwork_url();
         let stale = ivars
-            .artwork
+            .media.artwork
             .borrow()
             .as_ref()
             .is_some_and(|(url, _)| Some(url) != artwork.as_ref());
         if stale {
-            *ivars.artwork.borrow_mut() = None;
+            *ivars.media.artwork.borrow_mut() = None;
         }
         if let Some(url) = artwork
-            && ivars.artwork.borrow().is_none()
+            && ivars.media.artwork.borrow().is_none()
         {
             load_image(url, AppDelegate::on_artwork);
         }
         let title = track.title.clone();
         let changed = {
-            let old = ivars.track.borrow();
+            let old = ivars.media.track.borrow();
             old.video_id != track.video_id || old.title != track.title || old.artist != track.artist
         };
         if changed {
             self.reset_lyrics();
-            ivars.lyrics_position.set(0);
+            ivars.media.lyrics_position.set(0);
         }
-        *ivars.track.borrow_mut() = track;
+        *ivars.media.track.borrow_mut() = track;
         self.update_now_playing();
         self.update_accent();
         self.sleep_at_track_change(&title);
@@ -132,14 +130,14 @@ impl AppDelegate {
     /// Shows downloaded artwork if it still belongs to the current track.
     pub(crate) fn on_artwork(&self, url: &str, bytes: Vec<u8>) {
         let ivars = self.ivars();
-        if ivars.track.borrow().artwork_url().as_deref() != Some(url) {
+        if ivars.media.track.borrow().artwork_url().as_deref() != Some(url) {
             return;
         }
         let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes))
         else {
             return;
         };
-        *ivars.artwork.borrow_mut() = Some((url.to_owned(), image));
+        *ivars.media.artwork.borrow_mut() = Some((url.to_owned(), image));
         self.update_now_playing();
         self.on_accent_image(url, bytes);
     }
@@ -148,34 +146,34 @@ impl AppDelegate {
         let ivars = self.ivars();
         let thumb = playback.thumbnail_url();
         let stale = ivars
-            .youtube_artwork
+            .media.youtube_artwork
             .borrow()
             .as_ref()
             .is_some_and(|(url, _)| Some(url) != thumb.as_ref());
         if stale {
-            *ivars.youtube_artwork.borrow_mut() = None;
+            *ivars.media.youtube_artwork.borrow_mut() = None;
         }
         if let Some(url) = thumb
-            && ivars.youtube_artwork.borrow().is_none()
+            && ivars.media.youtube_artwork.borrow().is_none()
         {
             load_image(url, AppDelegate::on_youtube_artwork);
         }
         let (position, duration) = (playback.position, playback.duration);
-        *ivars.youtube_playback.borrow_mut() = playback;
+        *ivars.media.youtube_playback.borrow_mut() = playback;
         self.update_mini_player();
         self.on_youtube_progress(position, duration);
     }
 
     pub(crate) fn on_youtube_artwork(&self, url: &str, bytes: Vec<u8>) {
         let ivars = self.ivars();
-        if ivars.youtube_playback.borrow().thumbnail_url().as_deref() != Some(url) {
+        if ivars.media.youtube_playback.borrow().thumbnail_url().as_deref() != Some(url) {
             return;
         }
         let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes))
         else {
             return;
         };
-        *ivars.youtube_artwork.borrow_mut() = Some((url.to_owned(), image));
+        *ivars.media.youtube_artwork.borrow_mut() = Some((url.to_owned(), image));
         self.update_mini_player();
     }
 
@@ -186,18 +184,18 @@ impl AppDelegate {
         self.update_mini_player();
         let ivars = self.ivars();
         if let Some(bar) = ivars.bar.get() {
-            let track = ivars.track.borrow();
+            let track = ivars.media.track.borrow();
             bar.set_music_playing(track.playing && !track.title.is_empty());
         }
         let Some(card) = ivars.now_playing.get() else {
             return;
         };
-        let track = ivars.track.borrow();
+        let track = ivars.media.track.borrow();
         if track.title.is_empty() || ivars.mode.get() == Mode::Music {
             card.hide();
             return;
         }
-        let artwork = ivars.artwork.borrow();
+        let artwork = ivars.media.artwork.borrow();
         card.show(
             &track.title,
             &track.artist,
@@ -210,7 +208,7 @@ impl AppDelegate {
     /// standard Dock items) until Music has a track.
     pub(crate) fn music_dock_menu(&self) -> Option<Retained<NSMenu>> {
         let mtm = self.mtm();
-        let track = self.ivars().track.borrow();
+        let track = self.ivars().media.track.borrow();
         if track.title.is_empty() {
             return None;
         }

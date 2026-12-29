@@ -1,11 +1,7 @@
 //! Playback settings applied in the page (resume, focus, quality) and the sleep timer.
 
 use super::*;
-use objc2_foundation::NSUserDefaults;
 
-const RESUME_KEY: &str = "ResumeVideos";
-const FOCUS_KEY: &str = "FocusMode";
-const QUALITY_KEY: &str = "VideoQuality";
 /// Sleep timer choice that waits for the playing video or track to end.
 pub(crate) const SLEEP_END_OF_TRACK: isize = -1;
 /// Sleep timer menu choices: title and minutes (or [`SLEEP_END_OF_TRACK`]; 0 is off).
@@ -20,20 +16,10 @@ pub(crate) const SLEEP_CHOICES: [(&str, isize); 6] = [
 
 /// The page settings, from user defaults. Resume is on until turned off.
 pub(crate) fn page_prefs() -> web::PagePrefs {
-    let defaults = NSUserDefaults::standardUserDefaults();
-    let resume = ns(RESUME_KEY);
-    let quality = defaults
-        .stringForKey(&ns(QUALITY_KEY))
-        .map(|quality| quality.to_string())
-        .unwrap_or_default();
     web::PagePrefs {
-        resume: defaults.objectForKey(&resume).is_none() || defaults.boolForKey(&resume),
-        focus: defaults.boolForKey(&ns(FOCUS_KEY)),
-        quality: web::QUALITIES
-            .iter()
-            .map(|(_, level)| *level)
-            .find(|level| *level == quality)
-            .unwrap_or(""),
+        resume: settings::flag(settings::RESUME),
+        focus: settings::flag(settings::FOCUS),
+        quality: settings::choice(settings::QUALITY),
         hide_shorts: settings::flag(settings::HIDE_SHORTS),
         sponsorblock: settings::flag(settings::SPONSORBLOCK),
         ab_loop: settings::flag(settings::LOOP),
@@ -84,14 +70,13 @@ impl AppDelegate {
     }
 
     pub(crate) fn toggle_resume(&self) {
-        NSUserDefaults::standardUserDefaults()
-            .setBool_forKey(!page_prefs().resume, &ns(RESUME_KEY));
+        settings::set_flag(settings::RESUME, !page_prefs().resume);
         self.apply_page_prefs();
     }
 
     pub(crate) fn toggle_focus(&self) {
         let focus = !page_prefs().focus;
-        NSUserDefaults::standardUserDefaults().setBool_forKey(focus, &ns(FOCUS_KEY));
+        settings::set_flag(settings::FOCUS, focus);
         self.apply_page_prefs();
         self.show_notice(if focus {
             "Focus Mode: comments and suggested videos are hidden."
@@ -108,7 +93,7 @@ impl AppDelegate {
         self.update_mini_player();
         if next
             && !self.mini_player_visible()
-            && !self.ivars().youtube_playback.borrow().video_id.is_empty()
+            && !self.ivars().media.youtube_playback.borrow().video_id.is_empty()
         {
             self.toggle_mini_player();
         }
@@ -127,10 +112,7 @@ impl AppDelegate {
         else {
             return;
         };
-        unsafe {
-            NSUserDefaults::standardUserDefaults()
-                .setObject_forKey(Some(&*ns(level)), &ns(QUALITY_KEY));
-        }
+        settings::set_choice(settings::QUALITY, level);
         self.apply_page_prefs();
         self.show_notice(&if level.is_empty() {
             "YouTube chooses the video quality.".to_owned()
@@ -151,10 +133,10 @@ impl AppDelegate {
     pub(crate) fn set_sleep_timer(&self, choice: isize) {
         let ivars = self.ivars();
         self.cancel_sleep_timer_delay();
-        ivars.sleep_choice.set(choice);
+        ivars.media.sleep_choice.set(choice);
         // The track to wait out; `None` waits for the next one to start first.
-        *ivars.sleep_track.borrow_mut() = Some(ivars.track.borrow().title.clone())
-            .filter(|title| !title.is_empty() && ivars.track.borrow().playing);
+        *ivars.media.sleep_track.borrow_mut() = Some(ivars.media.track.borrow().title.clone())
+            .filter(|title| !title.is_empty() && ivars.media.track.borrow().playing);
         match choice {
             0 => self.show_notice("Sleep timer is off."),
             SLEEP_END_OF_TRACK => {
@@ -182,8 +164,8 @@ impl AppDelegate {
     pub(crate) fn sleep_timer_fired(&self) {
         let ivars = self.ivars();
         self.cancel_sleep_timer_delay();
-        ivars.sleep_choice.set(0);
-        ivars.sleep_track.borrow_mut().take();
+        ivars.media.sleep_choice.set(0);
+        ivars.media.sleep_track.borrow_mut().take();
         self.cancel_auto_next();
         // The autoplay card appears just after a video ends, so look for it a few times.
         let cancel_autoplay = r#"for (const delay of [0, 400, 1500]) setTimeout(() =>
@@ -200,7 +182,7 @@ impl AppDelegate {
     /// A YouTube video ended: `true` when the end-of-video sleep timer paused playback, so Up
     /// Next shouldn't continue.
     pub(crate) fn sleep_at_video_end(&self) -> bool {
-        let waiting = self.ivars().sleep_choice.get() == SLEEP_END_OF_TRACK;
+        let waiting = self.ivars().media.sleep_choice.get() == SLEEP_END_OF_TRACK;
         if waiting {
             self.sleep_timer_fired();
         }
@@ -213,12 +195,12 @@ impl AppDelegate {
     // next track; watching the player's progress would pause right at the end.
     pub(crate) fn sleep_at_track_change(&self, title: &str) {
         let ivars = self.ivars();
-        if ivars.sleep_choice.get() != SLEEP_END_OF_TRACK || title.is_empty() {
+        if ivars.media.sleep_choice.get() != SLEEP_END_OF_TRACK || title.is_empty() {
             return;
         }
-        let waited = ivars.sleep_track.borrow().clone();
+        let waited = ivars.media.sleep_track.borrow().clone();
         match waited {
-            None => *ivars.sleep_track.borrow_mut() = Some(title.to_owned()),
+            None => *ivars.media.sleep_track.borrow_mut() = Some(title.to_owned()),
             Some(waited) if waited != title => self.sleep_timer_fired(),
             Some(_) => {}
         }

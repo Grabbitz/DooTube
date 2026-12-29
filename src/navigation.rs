@@ -163,7 +163,7 @@ impl AppDelegate {
         pane.reload_when_shown.set(false);
         if mode == Mode::Music {
             let requested_id = Url::parse(url).ok().and_then(|parsed| video_id(&parsed));
-            let mut pending = self.ivars().pending_music_play.borrow_mut();
+            let mut pending = self.ivars().media.pending_music_play.borrow_mut();
             if pending.as_deref() != requested_id.as_deref() {
                 *pending = None;
             }
@@ -209,7 +209,7 @@ impl AppDelegate {
         let Some(mode) = self.mode_of(web) else {
             return;
         };
-        if self.ivars().fullscreen_mode.get() == Some(mode) {
+        if self.ivars().fullscreen.mode.get() == Some(mode) {
             self.exit_video_fullscreen(false);
         }
         let Some(pane) = self.pane(mode) else {
@@ -219,7 +219,7 @@ impl AppDelegate {
         pane.pip_active.set(false);
         if mode == Mode::Music {
             // The player bar went with the process; the reloaded page reports again once playing.
-            *self.ivars().track.borrow_mut() = web::Track::default();
+            *self.ivars().media.track.borrow_mut() = web::Track::default();
             self.update_now_playing();
         }
         let now = Instant::now();

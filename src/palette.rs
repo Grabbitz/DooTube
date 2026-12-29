@@ -166,31 +166,9 @@ impl AppDelegate {
         for view in [&scrim, &card] {
             content.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, None);
         }
+        ui::pin_edges(&scrim, &content);
+        ui::pin_edges(&dismiss, &scrim);
         ui::activate(&[
-            scrim
-                .topAnchor()
-                .constraintEqualToAnchor(&content.topAnchor()),
-            scrim
-                .bottomAnchor()
-                .constraintEqualToAnchor(&content.bottomAnchor()),
-            scrim
-                .leadingAnchor()
-                .constraintEqualToAnchor(&content.leadingAnchor()),
-            scrim
-                .trailingAnchor()
-                .constraintEqualToAnchor(&content.trailingAnchor()),
-            dismiss
-                .topAnchor()
-                .constraintEqualToAnchor(&scrim.topAnchor()),
-            dismiss
-                .bottomAnchor()
-                .constraintEqualToAnchor(&scrim.bottomAnchor()),
-            dismiss
-                .leadingAnchor()
-                .constraintEqualToAnchor(&scrim.leadingAnchor()),
-            dismiss
-                .trailingAnchor()
-                .constraintEqualToAnchor(&scrim.trailingAnchor()),
             card.topAnchor()
                 .constraintEqualToAnchor_constant(&container.topAnchor(), 64.),
             card.centerXAnchor()
@@ -266,9 +244,7 @@ impl AppDelegate {
             self.hide_command_palette();
             return;
         }
-        self.set_queue_visible(false);
-        self.set_bookmarks_visible(false);
-        self.set_lyrics_visible(false);
+        self.close_all_drawers();
         self.hide_suggestions();
         // Gathered before the palette takes focus, so commands validate against the page.
         let mut entries = Vec::new();
@@ -342,7 +318,7 @@ impl AppDelegate {
                 }
             }
         });
-        let lyrics_state = self.ivars().lyrics.borrow().clone();
+        let lyrics_state = self.ivars().media.lyrics.borrow().clone();
         if !lyrics_state.text.trim().is_empty() {
             let song = if lyrics_state.title.is_empty() {
                 "Current Song".to_owned()

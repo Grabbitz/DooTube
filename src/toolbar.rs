@@ -40,7 +40,7 @@ impl AppDelegate {
     /// The pointer reached the window's top edge. An open drawer keeps its place there.
     pub(crate) fn toolbar_edge_entered(&self) {
         if self.toolbar_tucked()
-            && !self.ivars().queue_open.get()
+            && !self.queue_visible()
             && !self.bookmarks_visible()
             && !self.lyrics_visible()
         {

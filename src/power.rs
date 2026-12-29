@@ -110,14 +110,7 @@ fn authorize(url: &Url, message: &Value, settings: &Value) -> bool {
                 && message["ids"].as_array().is_some_and(|ids| {
                     !ids.is_empty()
                         && ids.len() <= 20
-                        && ids.iter().all(|id| {
-                            id.as_str().is_some_and(|s| {
-                                s.len() == 11
-                                    && s.bytes().all(|b| {
-                                        b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
-                                    })
-                            })
-                        })
+                        && ids.iter().all(|id| id.as_str().is_some_and(core::is_video_id))
                 })
         }
         kind if kind.starts_with("playlist:") => {

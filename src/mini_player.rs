@@ -134,20 +134,10 @@ fn glyph_button(
     button
 }
 
-/// Pins `view` to every edge of `parent`.
+/// Adds `view` to `parent` and pins all four edges.
 fn fill(view: &NSView, parent: &NSView) {
-    view.setTranslatesAutoresizingMaskIntoConstraints(false);
     parent.addSubview(view);
-    ui::activate(&[
-        view.topAnchor()
-            .constraintEqualToAnchor(&parent.topAnchor()),
-        view.bottomAnchor()
-            .constraintEqualToAnchor(&parent.bottomAnchor()),
-        view.leadingAnchor()
-            .constraintEqualToAnchor(&parent.leadingAnchor()),
-        view.trailingAnchor()
-            .constraintEqualToAnchor(&parent.trailingAnchor()),
-    ]);
+    ui::pin_edges(view, parent);
 }
 
 impl AppDelegate {
@@ -477,9 +467,9 @@ impl AppDelegate {
     fn mini_source(&self) -> MiniSource {
         let ivars = self.ivars();
         let audio_only = settings::flag(settings::AUDIO_ONLY);
-        let yt_ready = audio_only && !ivars.youtube_playback.borrow().video_id.is_empty();
-        let music_ready = !ivars.track.borrow().title.is_empty();
-        let music_playing = ivars.track.borrow().playing;
+        let yt_ready = audio_only && !ivars.media.youtube_playback.borrow().video_id.is_empty();
+        let music_ready = !ivars.media.track.borrow().title.is_empty();
+        let music_playing = ivars.media.track.borrow().playing;
         if yt_ready && (!music_playing || ivars.mode.get() == Mode::YouTube) {
             MiniSource::YouTube
         } else if music_ready {
@@ -581,8 +571,8 @@ impl AppDelegate {
         }
         let resuming = source == MiniSource::ResumeMusic;
         let is_playing = match source {
-            MiniSource::YouTube => ivars.youtube_playback.borrow().playing,
-            MiniSource::Music => ivars.track.borrow().playing,
+            MiniSource::YouTube => ivars.media.youtube_playback.borrow().playing,
+            MiniSource::Music => ivars.media.track.borrow().playing,
             MiniSource::ResumeMusic | MiniSource::Empty => false,
         };
         if is_playing == mini.eq.isHidden() {
@@ -591,7 +581,7 @@ impl AppDelegate {
         }
         let (title_text, artist_text, name, description, image) = match source {
             MiniSource::YouTube => {
-                let pb = ivars.youtube_playback.borrow();
+                let pb = ivars.media.youtube_playback.borrow();
                 let detail = if pb.channel.trim().is_empty() {
                     "YouTube Audio-Only".to_owned()
                 } else {
@@ -603,21 +593,21 @@ impl AppDelegate {
                     ("play.fill", "Play")
                 };
                 let img = ivars
-                    .youtube_artwork
+                    .media.youtube_artwork
                     .borrow()
                     .as_ref()
                     .map(|(_, image)| image.clone());
                 (pb.title.clone(), detail, name, description, img)
             }
             MiniSource::Music => {
-                let track = ivars.track.borrow();
+                let track = ivars.media.track.borrow();
                 let (name, description) = if track.playing {
                     ("pause.fill", "Pause")
                 } else {
                     ("play.fill", "Play")
                 };
                 let img = ivars
-                    .artwork
+                    .media.artwork
                     .borrow()
                     .as_ref()
                     .map(|(_, image)| image.clone());
@@ -676,7 +666,7 @@ impl AppDelegate {
             });
         }
         if source == MiniSource::YouTube {
-            let pb = ivars.youtube_playback.borrow();
+            let pb = ivars.media.youtube_playback.borrow();
             let rate = if pb.rate > 0. { pb.rate } else { 1. };
             let rate_label = if (rate.fract()).abs() < 1e-6 {
                 format!("{rate:.0}×")

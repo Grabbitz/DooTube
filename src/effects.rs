@@ -28,7 +28,7 @@ impl AppDelegate {
             .then(|| self.current_video_url())
             .flatten()
             .and_then(|url| core::video_thumbnail(&url));
-        let track = ivars.track.borrow();
+        let track = ivars.media.track.borrow();
         video.or_else(|| {
             (!track.title.is_empty())
                 .then(|| track.artwork_url())
@@ -74,7 +74,7 @@ impl AppDelegate {
         let changed = cinema_bar::accent() != rgb;
         if changed && let Some(bar) = ivars.bar.get() {
             bar.set_accent(rgb);
-            if let Some(preview) = ivars.appearance_preview.get() {
+            if let Some(preview) = ivars.settings_ui.appearance_preview.get() {
                 preview.update();
             }
             bar.set_saved(self.save_state_for_current());
@@ -89,34 +89,25 @@ impl AppDelegate {
             if self.lyrics_visible() {
                 self.refresh_lyrics_panel();
             }
-            if ivars
-                .queue_panel
-                .get()
-                .is_some_and(|panel| !panel.isHidden())
-            {
+            if self.queue_visible() {
                 self.reload_sidebar();
             }
         }
         self.tint_frame();
         ui::tint_floating();
         let border = motion::color(rgb, 0.38);
-        if let Some(panel) = ivars.queue_panel.get() {
-            motion::border_transition(panel, &border, 0.38);
-            panel.setBorderColor(&border);
+        if let Some(shell) = ivars.queue_drawer.get() {
+            shell.tint_border(&border);
         }
         if let Some(panel) = ivars.bookmarks_panel.get() {
-            motion::border_transition(&panel.drawer, &border, 0.38);
-            panel.drawer.setBorderColor(&border);
+            panel.shell.tint_border(&border);
         }
         if let Some(panel) = ivars.lyrics_panel.get() {
-            motion::border_transition(&panel.drawer, &border, 0.38);
-            panel.drawer.setBorderColor(&border);
+            panel.shell.tint_border(&border);
         }
         self.tint_mini_player(rgb);
         if changed {
-            for (_, control) in ivars.settings_controls.borrow().iter() {
-                ui::sync_toggle_accent(control);
-            }
+            self.sync_settings_toggle_accents();
         }
     }
 

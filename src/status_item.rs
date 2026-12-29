@@ -2,25 +2,21 @@
 
 use super::*;
 use objc2_app_kit::{NSAccessibility, NSStatusBar, NSVariableStatusItemLength};
-use objc2_foundation::NSUserDefaults;
 
 pub(crate) fn music_menu_bar_enabled() -> bool {
-    let defaults = NSUserDefaults::standardUserDefaults();
-    let key = ns_string!("ShowMusicInMenuBar");
-    defaults.objectForKey(key).is_none() || defaults.boolForKey(key)
+    settings::flag(settings::MUSIC_MENU_BAR)
 }
 
 impl AppDelegate {
     pub(crate) fn toggle_music_menu_bar(&self) {
-        NSUserDefaults::standardUserDefaults()
-            .setBool_forKey(!music_menu_bar_enabled(), ns_string!("ShowMusicInMenuBar"));
+        settings::set_flag(settings::MUSIC_MENU_BAR, !music_menu_bar_enabled());
         self.update_music_status_item();
         self.refresh_settings();
     }
 
     pub(crate) fn update_music_status_item(&self) {
         let ivars = self.ivars();
-        let track = ivars.track.borrow();
+        let track = ivars.media.track.borrow();
         let mut status = ivars.music_status_item.borrow_mut();
         if !music_menu_bar_enabled() || track.title.is_empty() {
             if let Some(item) = status.take() {
@@ -55,7 +51,7 @@ impl AppDelegate {
         menu.setAutoenablesItems(false);
         let header = ui::menu_item(mtm, &heading, None, "", None);
         header.setEnabled(false);
-        if let Some((_, image)) = ivars.artwork.borrow().as_ref() {
+        if let Some((_, image)) = ivars.media.artwork.borrow().as_ref() {
             header.setImage(Some(&ui::rounded_image(image, 32., 0.)));
         }
         menu.addItem(&header);

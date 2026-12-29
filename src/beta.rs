@@ -5,18 +5,10 @@ use super::*;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard};
 use objc2_foundation::NSDictionary;
 use objc2_web_kit::WKMediaPlaybackState;
+use std::sync::LazyLock;
 
-unsafe extern "C" {
-    /// CommonCrypto, part of libSystem.
-    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
-}
-
-/// The first four hex digits of `id`'s SHA-256: all SponsorBlock is told.
-fn hash_prefix(id: &str) -> String {
-    let mut digest = [0u8; 32];
-    unsafe { CC_SHA256(id.as_ptr().cast(), id.len() as u32, digest.as_mut_ptr()) };
-    format!("{:02x}{:02x}", digest[0], digest[1])
-}
+static SPONSORBLOCK_HTTP: LazyLock<ureq::Agent> =
+    LazyLock::new(|| power_services::http_agent(Duration::from_secs(5)));
 
 // Carbon's hot keys: the one macOS API for app shortcuts that work while another app is active,
 // without asking for Accessibility access.
@@ -117,31 +109,42 @@ fn video_control_script(action: &str) -> String {
     )
 }
 
-fn clock(seconds: f64) -> String {
-    let seconds = seconds.max(0.) as u64;
-    format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
 impl AppDelegate {
     /// The page asks for `id`'s sponsor segments; they arrive later through `__dootubeSegments`.
     pub(crate) fn on_segments_request(&self, id: String) {
         if !settings::flag(settings::SPONSORBLOCK) || !core::is_plain_video_id(&id) {
             return;
         }
-        let url = core::sponsorblock_url(&hash_prefix(&id));
-        load_image(url, move |this, _, bytes| {
-            let segments = core::parse_skip_segments(&bytes, &id);
-            let (Some(pane), Ok(id), Ok(list)) = (
-                this.pane(Mode::YouTube),
-                serde_json::to_string(&id),
-                serde_json::to_string(&segments),
-            ) else {
+        let url = core::sponsorblock_url(&core::sha256_prefix4(&id));
+        std::thread::spawn(move || {
+            let Ok(mut response) = SPONSORBLOCK_HTTP.get(&url).call() else {
                 return;
             };
-            run_js(
-                &pane.web,
-                &format!("window.__dootubeSegments && window.__dootubeSegments({id}, {list})"),
-            );
+            if !response.status().is_success() {
+                return;
+            }
+            let Ok(bytes) = response
+                .body_mut()
+                .with_config()
+                .limit(1_048_576)
+                .read_to_vec()
+            else {
+                return;
+            };
+            on_main(move |this| {
+                let segments = core::parse_skip_segments(&bytes, &id);
+                let (Some(pane), Ok(id), Ok(list)) = (
+                    this.pane(Mode::YouTube),
+                    serde_json::to_string(&id),
+                    serde_json::to_string(&segments),
+                ) else {
+                    return;
+                };
+                run_js(
+                    &pane.web,
+                    &format!("window.__dootubeSegments && window.__dootubeSegments({id}, {list})"),
+                );
+            });
         });
     }
 
@@ -171,9 +174,10 @@ impl AppDelegate {
                 .skip(1)
                 .filter_map(|part| part.parse().ok())
                 .collect();
+            let fmt = |s: f64| core::format_clock(s.max(0.) as u64);
             let text = match (reply.split(':').next(), parts.as_slice()) {
-                (Some("a"), [a]) => format!("Loop starts at {}. Mark its end with ⌥⌘].", clock(*a)),
-                (Some("b"), [a, b]) => format!("Looping {}–{}. ⌥⌘\\ stops.", clock(*a), clock(*b)),
+                (Some("a"), [a]) => format!("Loop starts at {}. Mark its end with ⌥⌘].", fmt(*a)),
+                (Some("b"), [a, b]) => format!("Looping {}–{}. ⌥⌘\\ stops.", fmt(*a), fmt(*b)),
                 (Some("needa"), _) => "Mark the loop's start first (⌥⌘[), then its end.".to_owned(),
                 (Some("clear"), _) => "Loop cleared.".to_owned(),
                 _ => "Open a video to loop part of it.".to_owned(),
@@ -340,7 +344,7 @@ impl AppDelegate {
             let target = shortcut_target(
                 this.ivars().mode.get(),
                 state == WKMediaPlaybackState::Playing,
-                this.ivars().track.borrow().playing,
+                this.ivars().media.track.borrow().playing,
             );
             match target {
                 Mode::Music => this.music_control(action),
@@ -374,7 +378,7 @@ mod tests {
     #[test]
     fn sponsorblock_hash_prefix_is_sha256() {
         // The published test vector: SHA-256("abc") = ba7816bf….
-        assert_eq!(hash_prefix("abc"), "ba78");
+        assert_eq!(core::sha256_prefix4("abc"), "ba78");
     }
 
     #[test]

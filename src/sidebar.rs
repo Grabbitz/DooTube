@@ -246,7 +246,7 @@ impl AppDelegate {
         if let Some(table) = self.ivars().sidebar.get() {
             self.ivars().syncing_selection.set(true);
             let edit = previous
-                .filter(|_| self.ivars().queue_open.get() && !motion::reduced())
+                .filter(|_| self.queue_visible() && !motion::reduced())
                 .and_then(|old| {
                     self.with_state(|state| row_edit(old, &state.up_next))
                         .flatten()
@@ -265,7 +265,7 @@ impl AppDelegate {
                     table.moveRowAtIndex_toIndex(from as NSInteger, to as NSInteger)
                 }
                 None => {
-                    if previous.is_some() && self.ivars().queue_open.get() {
+                    if previous.is_some() && self.queue_visible() {
                         motion::crossfade(table, 0.16);
                     }
                     table.reloadData();
@@ -392,14 +392,14 @@ impl AppDelegate {
         } else if action == sel!(setQuality:) {
             check(item.tag() == self.quality_index())
         } else if action == sel!(setSleepTimer:) {
-            check(item.tag() == self.ivars().sleep_choice.get())
+            check(item.tag() == self.ivars().media.sleep_choice.get())
         } else if action == sel!(toggleMiniPlayer:) {
             check(self.mini_player_visible());
             self.mini_player_visible()
-                || !self.ivars().track.borrow().title.is_empty()
+                || !self.ivars().media.track.borrow().title.is_empty()
                 || self.last_music_track().borrow().is_some()
                 || (settings::flag(settings::AUDIO_ONLY)
-                    && !self.ivars().youtube_playback.borrow().video_id.is_empty())
+                    && !self.ivars().media.youtube_playback.borrow().video_id.is_empty())
         } else if action == sel!(continueListening:) {
             let saved = self.last_music_track().borrow();
             if let Some(track) = saved.as_ref() {
@@ -429,12 +429,12 @@ impl AppDelegate {
         } else if action == sel!(toggleToolbar:) {
             check(settings::flag(settings::TOOLBAR_HIDDEN))
         } else if action == sel!(toggleQueue:) {
-            check(self.ivars().queue_open.get())
+            check(self.queue_visible())
         } else if action == sel!(toggleBookmarksDrawer:) {
             check(self.bookmarks_visible())
         } else if action == sel!(toggleLyrics:) {
             check(self.lyrics_visible());
-            mode == Mode::Music || !self.ivars().track.borrow().title.is_empty()
+            mode == Mode::Music || !self.ivars().media.track.borrow().title.is_empty()
         } else if action == sel!(showMusic:) {
             check(mode == Mode::Music)
         } else if action == sel!(togglePictureInPicture:) {
@@ -443,13 +443,13 @@ impl AppDelegate {
                 .any(|mode| self.pane(mode).is_some_and(|pane| pane.pip_active.get()));
             check(active)
         } else if action == sel!(signOut:) {
-            self.ivars().signed_in.get() == Some(true)
+            self.ivars().account.signed_in.get() == Some(true)
         } else if action == sel!(goBack:) {
             web.is_some_and(|web| unsafe { web.canGoBack() })
         } else if action == sel!(goForward:) {
             web.is_some_and(|web| unsafe { web.canGoForward() })
         } else if action == sel!(musicPlayPause:) {
-            let track = self.ivars().track.borrow();
+            let track = self.ivars().media.track.borrow();
             item.setTitle(&ns(if track.playing { "Pause" } else { "Play" }));
             !track.title.is_empty()
         } else if action == sel!(musicNext:) || action == sel!(musicPrevious:) {
@@ -461,7 +461,7 @@ impl AppDelegate {
                 .get()
                 .and_then(|window| window.firstResponder())
                 .is_some_and(|responder| responder.isKindOfClass(NSText::class()));
-            !editing && !self.ivars().track.borrow().title.is_empty()
+            !editing && !self.ivars().media.track.borrow().title.is_empty()
         } else if action == sel!(saveCurrentVideo:) {
             self.save_state_for_current() == Some(false)
         } else if action == sel!(bookmarkTimestamp:)

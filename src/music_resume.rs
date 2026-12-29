@@ -1,7 +1,6 @@
 //! The last track played in YouTube Music, stored locally.
 
 use super::*;
-use objc2_foundation::NSUserDefaults;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -13,7 +12,7 @@ pub(crate) struct LastMusicTrack {
 
 impl LastMusicTrack {
     fn from_playing(track: &web::Track) -> Option<Self> {
-        if !track.playing || !valid_id(&track.video_id) || track.title.trim().is_empty() {
+        if !track.playing || !core::is_video_id(&track.video_id) || track.title.trim().is_empty() {
             return None;
         }
         Some(Self {
@@ -28,20 +27,13 @@ impl LastMusicTrack {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    id.len() == 11
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-}
-
 impl AppDelegate {
     pub(crate) fn last_music_track(&self) -> &RefCell<Option<LastMusicTrack>> {
-        self.ivars().last_music_track.get_or_init(|| {
-            let saved = NSUserDefaults::standardUserDefaults()
-                .stringForKey(ns_string!("LastMusicTrack"))
-                .and_then(|data| serde_json::from_str::<LastMusicTrack>(&data.to_string()).ok())
-                .filter(|track| valid_id(&track.video_id) && !track.title.trim().is_empty());
+        self.ivars().media.last_music_track.get_or_init(|| {
+            let saved = settings::load_json::<LastMusicTrack>("LastMusicTrack")
+                .ok()
+                .flatten()
+                .filter(|track| core::is_video_id(&track.video_id) && !track.title.trim().is_empty());
             RefCell::new(saved)
         })
     }
@@ -54,12 +46,7 @@ impl AppDelegate {
         if last.as_ref() == Some(&candidate) {
             return;
         }
-        let data =
-            serde_json::to_string(&candidate).expect("last Music track contains only strings");
-        unsafe {
-            NSUserDefaults::standardUserDefaults()
-                .setObject_forKey(Some(&*ns(&data)), ns_string!("LastMusicTrack"))
-        };
+        settings::save_json("LastMusicTrack", &candidate);
         *last = Some(candidate);
     }
 
@@ -69,7 +56,7 @@ impl AppDelegate {
             return;
         };
         let already_loaded = {
-            let current = self.ivars().track.borrow();
+            let current = self.ivars().media.track.borrow();
             !current.title.is_empty() && current.video_id == track.video_id
         };
         let url = track.url();
@@ -79,7 +66,7 @@ impl AppDelegate {
             self.show_music_from_menu_bar();
             return;
         }
-        *self.ivars().pending_music_play.borrow_mut() = Some(pending_id);
+        *self.ivars().media.pending_music_play.borrow_mut() = Some(pending_id);
         let app = NSApplication::sharedApplication(self.mtm());
         app.unhide(None);
         self.open_link(&url);

@@ -2,10 +2,9 @@
 
 use super::*;
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSControlSize, NSPasteboard, NSPasteboardTypeString,
-    NSScrollView, NSUserInterfaceItemIdentification,
+    NSControlSize, NSPasteboard, NSPasteboardTypeString, NSScrollView,
+    NSUserInterfaceItemIdentification,
 };
-use objc2_foundation::NSUserDefaults;
 use serde::{Deserialize, Serialize};
 
 const KEY: &str = "TimestampBookmarks";
@@ -147,12 +146,10 @@ impl BookmarkHoverRow {
 }
 
 pub(crate) struct BookmarksPanel {
-    pub scrim: Retained<NSBox>,
-    pub drawer: Retained<NSBox>,
+    pub shell: ui::DrawerShell,
     pub list: Retained<NSStackView>,
     pub subtitle: Retained<NSTextField>,
     pub context: RefCell<Option<VideoContext>>,
-    pub open: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -162,30 +159,7 @@ pub(crate) struct VideoContext {
     pub chapters: Vec<Chapter>,
 }
 
-define_class!(
-    #[unsafe(super(NSView, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    struct FlippedView;
-    impl FlippedView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-    }
-);
-
-pub(crate) fn format_clock(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!(
-            "{}:{:02}:{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60
-        )
-    } else {
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    }
-}
+pub(crate) use crate::core::format_clock;
 
 fn parse_clock_seconds(token: &str) -> Option<u64> {
     let trimmed = token
@@ -288,17 +262,11 @@ pub(crate) fn deep_link(video_id: &str, seconds: Option<u64>) -> String {
 }
 
 fn saved() -> Result<Vec<Bookmark>, serde_json::Error> {
-    NSUserDefaults::standardUserDefaults()
-        .stringForKey(&ns(KEY))
-        .map_or_else(
-            || Ok(Vec::new()),
-            |value| serde_json::from_str(&value.to_string()),
-        )
+    settings::load_json::<Vec<Bookmark>>(KEY).map(Option::unwrap_or_default)
 }
 
 fn store_bookmarks(bookmarks: &[Bookmark]) {
-    let data = serde_json::to_string(bookmarks).expect("bookmarks contain only strings");
-    unsafe { NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&*ns(&data)), &ns(KEY)) };
+    settings::save_json(KEY, bookmarks);
 }
 
 pub(crate) fn all() -> Vec<Bookmark> {
@@ -504,47 +472,28 @@ impl AppDelegate {
         container: &NSView,
     ) -> BookmarksPanel {
         let mtm = self.mtm();
-        let scrim = NSBox::new(mtm);
-        scrim.setBoxType(NSBoxType::Custom);
-        scrim.setTitlePosition(NSTitlePosition::NoTitle);
-        scrim.setBorderWidth(0.);
-        scrim.setFillColor(&NSColor::colorWithWhite_alpha(0., 0.5));
-        scrim.setCornerRadius(window::PAGE_RADIUS);
-        scrim.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let dismiss = NSButton::new(mtm);
-        dismiss.setTitle(ns_string!(""));
-        dismiss.setBordered(false);
-        dismiss.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            dismiss.setTarget(Some(self));
-            dismiss.setAction(Some(sel!(toggleBookmarksDrawer:)));
-        }
-        scrim.addSubview(&dismiss);
-        content.addSubview(&scrim);
-
-        let drawer = ui::floating(mtm, 18.);
-        let title = NSTextField::labelWithString(ns_string!("Chapters & Bookmarks"), mtm);
-        typography::set(&title, 18., typography::Style::Semibold);
-        title.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let shell = ui::DrawerShell::new(
+            mtm,
+            content,
+            container,
+            self.as_ref(),
+            ui::DrawerConfig {
+                width: 360.,
+                title: "Chapters & Bookmarks",
+                title_size: 18.,
+                title_inset: 18.,
+                close_tooltip: "Close Chapters & Bookmarks",
+                close_size: 40.,
+                close_action: sel!(toggleBookmarksDrawer:),
+                constrain_title_trailing: true,
+            },
+        );
 
         let subtitle = NSTextField::labelWithString(ns_string!(""), mtm);
         typography::regular(&subtitle, 12.);
         subtitle.setTextColor(Some(&NSColor::secondaryLabelColor()));
         subtitle.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         subtitle.setTranslatesAutoresizingMaskIntoConstraints(false);
-
-        let close = NSButton::new(mtm);
-        close.setTitle(ns_string!(""));
-        close.setImage(ui::symbol("xmark", "Close Chapters & Bookmarks").as_deref());
-        close.setBordered(false);
-        close.setToolTip(Some(ns_string!("Close Chapters & Bookmarks")));
-        close.setKeyEquivalent(&ns("\u{1b}"));
-        close.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
-        close.setTranslatesAutoresizingMaskIntoConstraints(false);
-        unsafe {
-            close.setTarget(Some(self));
-            close.setAction(Some(sel!(toggleBookmarksDrawer:)));
-        }
 
         let actions = NSStackView::new(mtm);
         actions.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -567,8 +516,7 @@ impl AppDelegate {
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let doc: Retained<FlippedView> = unsafe { msg_send![FlippedView::alloc(mtm), init] };
-        let doc = doc.into_super();
+        let doc = ui::FlippedView::new(mtm).into_super();
         doc.setTranslatesAutoresizingMaskIntoConstraints(false);
         let list = NSStackView::new(mtm);
         list.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -578,116 +526,51 @@ impl AppDelegate {
         doc.addSubview(&list);
         scroll.setDocumentView(Some(&doc));
 
-        drawer.addSubview(&title);
-        drawer.addSubview(&subtitle);
-        drawer.addSubview(&close);
-        drawer.addSubview(&actions);
-        drawer.addSubview(&scroll);
-        content.addSubview(&drawer);
+        shell.drawer.addSubview(&subtitle);
+        shell.drawer.addSubview(&actions);
+        shell.drawer.addSubview(&scroll);
 
         ui::activate(&[
-            scrim
-                .topAnchor()
-                .constraintEqualToAnchor(&container.topAnchor()),
-            scrim
-                .leadingAnchor()
-                .constraintEqualToAnchor(&container.leadingAnchor()),
-            scrim
-                .trailingAnchor()
-                .constraintEqualToAnchor(&container.trailingAnchor()),
-            scrim
-                .bottomAnchor()
-                .constraintEqualToAnchor(&container.bottomAnchor()),
-            dismiss
-                .topAnchor()
-                .constraintEqualToAnchor(&scrim.topAnchor()),
-            dismiss
-                .leadingAnchor()
-                .constraintEqualToAnchor(&scrim.leadingAnchor()),
-            dismiss
-                .trailingAnchor()
-                .constraintEqualToAnchor(&scrim.trailingAnchor()),
-            dismiss
-                .bottomAnchor()
-                .constraintEqualToAnchor(&scrim.bottomAnchor()),
-            drawer
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&container.topAnchor(), 4.),
-            drawer
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&container.trailingAnchor(), -10.),
-            drawer
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&container.bottomAnchor(), -10.),
-            drawer.widthAnchor().constraintEqualToConstant(360.),
-            title
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&drawer.topAnchor(), 18.),
-            title
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
-            title
-                .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&close.leadingAnchor(), -4.),
-            close
-                .centerYAnchor()
-                .constraintEqualToAnchor(&title.centerYAnchor()),
-            close
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -8.),
-            close.widthAnchor().constraintEqualToConstant(40.),
-            close.heightAnchor().constraintEqualToConstant(40.),
             subtitle
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&title.bottomAnchor(), 4.),
+                .constraintEqualToAnchor_constant(&shell.title.bottomAnchor(), 4.),
             subtitle
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 18.),
             subtitle
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -18.),
             actions
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&subtitle.bottomAnchor(), 10.),
             actions
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 18.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 18.),
             actions
                 .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&drawer.trailingAnchor(), -18.),
+                .constraintLessThanOrEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -18.),
             scroll
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&actions.bottomAnchor(), 12.),
             scroll
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.leadingAnchor(), 16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.leadingAnchor(), 16.),
             scroll
                 .trailingAnchor()
-                .constraintEqualToAnchor_constant(&drawer.trailingAnchor(), -16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.trailingAnchor(), -16.),
             scroll
                 .bottomAnchor()
-                .constraintEqualToAnchor_constant(&drawer.bottomAnchor(), -16.),
+                .constraintEqualToAnchor_constant(&shell.drawer.bottomAnchor(), -16.),
             doc.widthAnchor()
                 .constraintEqualToAnchor(&scroll.contentView().widthAnchor()),
-            list.topAnchor().constraintEqualToAnchor(&doc.topAnchor()),
-            list.leadingAnchor()
-                .constraintEqualToAnchor(&doc.leadingAnchor()),
-            list.trailingAnchor()
-                .constraintEqualToAnchor(&doc.trailingAnchor()),
-            list.bottomAnchor()
-                .constraintEqualToAnchor(&doc.bottomAnchor()),
         ]);
-
-        drawer.setHidden(true);
-        scrim.setHidden(true);
+        ui::pin_edges(&list, &doc);
 
         BookmarksPanel {
-            scrim,
-            drawer,
+            shell,
             list,
             subtitle,
             context: RefCell::new(None),
-            open: Cell::new(false),
         }
     }
 
@@ -695,14 +578,14 @@ impl AppDelegate {
         self.ivars()
             .bookmarks_panel
             .get()
-            .is_some_and(|panel| panel.open.get())
+            .is_some_and(|panel| panel.shell.open.get())
     }
 
     pub(crate) fn set_bookmarks_visible(&self, visible: bool) {
         let Some(panel) = self.ivars().bookmarks_panel.get() else {
             return;
         };
-        if visible == panel.open.get() {
+        if visible == panel.shell.open.get() {
             return;
         }
         if visible {
@@ -710,15 +593,9 @@ impl AppDelegate {
             self.set_lyrics_visible(false);
             self.hide_suggestions();
         }
-        panel.open.set(visible);
+        panel.shell.open.set(visible);
         if visible {
-            for view in [panel.scrim.as_ref() as &NSView, panel.drawer.as_ref()] {
-                motion::reset(view);
-                view.setAlphaValue(1.);
-                view.setHidden(false);
-            }
-            motion::fade_in(&panel.scrim, 0.18);
-            motion::spring_in(&panel.drawer, 36., 0.);
+            panel.shell.animate_open(36.);
             self.refresh_bookmarks_panel();
             let rows: Vec<Retained<NSView>> = panel
                 .list
@@ -729,28 +606,10 @@ impl AppDelegate {
             motion::stagger_in(&rows, 10., 0., 0.022);
             self.fetch_video_context_for_panel();
         } else {
-            let scrim = panel.scrim.clone();
-            let drawer = panel.drawer.clone();
-            let fading_scrim = scrim.clone();
-            let done_drawer = drawer.clone();
             let this = self.retain();
-            motion::slide_out(drawer.as_ref(), 24., 0., 0.14, move || {
-                if !this.bookmarks_visible() {
-                    scrim.setHidden(true);
-                    done_drawer.setHidden(true);
-                }
-                motion::reset(done_drawer.as_ref());
-                scrim.setAlphaValue(1.);
-                done_drawer.setAlphaValue(1.);
-            });
-            motion::animate(
-                0.14,
-                false,
-                move || {
-                    fading_scrim.animator().setAlphaValue(0.);
-                },
-                || {},
-            );
+            panel
+                .shell
+                .animate_close(24., move || this.bookmarks_visible());
         }
     }
 
@@ -900,18 +759,7 @@ impl AppDelegate {
         row.setFillColor(&NSColor::colorWithWhite_alpha(1., 0.04));
         row.setContentViewMargins(NSSize::new(0., 0.));
         row.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let area = unsafe {
-            objc2_app_kit::NSTrackingArea::initWithRect_options_owner_userInfo(
-                objc2_app_kit::NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                objc2_app_kit::NSTrackingAreaOptions::MouseEnteredAndExited
-                    | objc2_app_kit::NSTrackingAreaOptions::ActiveInKeyWindow
-                    | objc2_app_kit::NSTrackingAreaOptions::InVisibleRect,
-                Some(&row),
-                None,
-            )
-        };
-        row.addTrackingArea(&area);
+        ui::add_hover_tracking(&row, &row);
         let row = row.into_super();
         let badge = NSTextField::labelWithString(&ns(time), mtm);
         typography::set(&badge, 11., typography::Style::NumericMedium);

@@ -1,17 +1,15 @@
 //! Queue.
 
 use super::*;
-use objc2_foundation::NSUserDefaults;
 
 pub(crate) fn auto_next_enabled() -> bool {
-    NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("PlayUpNextAutomatically"))
+    settings::flag(settings::AUTO_NEXT)
 }
 
 impl AppDelegate {
     pub(crate) fn toggle_auto_next(&self) {
         let enabled = !auto_next_enabled();
-        NSUserDefaults::standardUserDefaults()
-            .setBool_forKey(enabled, ns_string!("PlayUpNextAutomatically"));
+        settings::set_flag(settings::AUTO_NEXT, enabled);
         if !enabled {
             self.cancel_auto_next();
         }
@@ -25,8 +23,8 @@ impl AppDelegate {
             || ivars.app_hidden.get()
             || ivars.window_minimized.get()
             || ivars.window_closed.get()
-            || ivars.fullscreen_mode.get().is_some()
-            || ivars.auto_next_target.borrow().is_some()
+            || ivars.fullscreen.mode.get().is_some()
+            || ivars.auto_next.target.borrow().is_some()
         {
             return;
         }
@@ -47,8 +45,8 @@ impl AppDelegate {
         else {
             return;
         };
-        *ivars.auto_next_target.borrow_mut() = Some((target, title));
-        ivars.auto_next_seconds.set(
+        *ivars.auto_next.target.borrow_mut() = Some((target, title));
+        ivars.auto_next.seconds.set(
             settings::choice(settings::AUTO_NEXT_SECONDS)
                 .parse()
                 .unwrap_or(5),
@@ -61,9 +59,9 @@ impl AppDelegate {
     fn update_auto_next_notice(&self) {
         if let (Some(notice), Some((_, title))) = (
             self.ivars().auto_next_notice.get(),
-            self.ivars().auto_next_target.borrow().as_ref(),
+            self.ivars().auto_next.target.borrow().as_ref(),
         ) {
-            notice.show(title, self.ivars().auto_next_seconds.get());
+            notice.show(title, self.ivars().auto_next.seconds.get());
         }
     }
 
@@ -75,11 +73,11 @@ impl AppDelegate {
     }
 
     pub(crate) fn tick_auto_next(&self) {
-        if self.ivars().auto_next_target.borrow().is_none() {
+        if self.ivars().auto_next.target.borrow().is_none() {
             return;
         }
-        let seconds = self.ivars().auto_next_seconds.get().saturating_sub(1);
-        self.ivars().auto_next_seconds.set(seconds);
+        let seconds = self.ivars().auto_next.seconds.get().saturating_sub(1);
+        self.ivars().auto_next.seconds.set(seconds);
         if seconds == 0 {
             self.play_auto_next();
         } else {
@@ -97,9 +95,9 @@ impl AppDelegate {
                 cancelPreviousPerformRequestsWithTarget: self,
                 selector: sel!(checkAutoNextFallback:), object: Option::<&AnyObject>::None];
         }
-        self.ivars().auto_next_target.borrow_mut().take();
-        self.ivars().auto_next_fallback.borrow_mut().take();
-        let generation = &self.ivars().auto_next_generation;
+        self.ivars().auto_next.target.borrow_mut().take();
+        self.ivars().auto_next.fallback.borrow_mut().take();
+        let generation = &self.ivars().auto_next.generation;
         generation.set(generation.get().wrapping_add(1));
         if let Some(notice) = self.ivars().auto_next_notice.get() {
             notice.hide();
@@ -112,7 +110,7 @@ impl AppDelegate {
                 cancelPreviousPerformRequestsWithTarget: self,
                 selector: sel!(checkAutoNextFallback:), object: Option::<&AnyObject>::None];
         }
-        let Some((source, target)) = self.ivars().auto_next_fallback.borrow_mut().take() else {
+        let Some((source, target)) = self.ivars().auto_next.fallback.borrow_mut().take() else {
             return;
         };
         let current = self.current_url();
@@ -125,7 +123,7 @@ impl AppDelegate {
     pub(crate) fn play_auto_next(&self) {
         let target = self
             .ivars()
-            .auto_next_target
+            .auto_next.target
             .borrow()
             .as_ref()
             .map(|(url, _)| url.clone());
@@ -189,18 +187,18 @@ impl AppDelegate {
         let Some(source) = self.current_url() else {
             return;
         };
-        *self.ivars().auto_next_fallback.borrow_mut() = Some((source, url));
+        *self.ivars().auto_next.fallback.borrow_mut() = Some((source, url));
         unsafe {
             let _: () = msg_send![self, performSelector: sel!(checkAutoNextFallback:),
                 withObject: Option::<&AnyObject>::None, afterDelay: 3.0f64];
         }
-        let generation = self.ivars().auto_next_generation.get();
+        let generation = self.ivars().auto_next.generation.get();
         let this = self.retain();
         let block = RcBlock::new(move |result: *mut AnyObject, _error: *mut NSError| {
             let navigated = unsafe { result.as_ref() }
                 .and_then(|value| value.downcast_ref::<NSNumber>())
                 .is_some_and(|value| value.doubleValue() != 0.);
-            if !navigated && this.ivars().auto_next_generation.get() == generation {
+            if !navigated && this.ivars().auto_next.generation.get() == generation {
                 this.check_auto_next_fallback();
             }
         });

@@ -43,8 +43,8 @@ impl AppDelegate {
         let title = self
             .with_state(|state| state.list_title().to_owned())
             .unwrap_or_else(|| DEFAULT_LIST.to_owned());
-        if let Some(label) = ivars.queue_title.get() {
-            label.setStringValue(&ns(&title));
+        if let Some(shell) = ivars.queue_drawer.get() {
+            shell.title.setStringValue(&ns(&title));
         }
         let Some(menu) = ivars.lists_menu.get() else {
             return;

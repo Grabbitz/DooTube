@@ -21,7 +21,7 @@ impl AppDelegate {
     }
 
     pub(crate) fn set_signed_in(&self, signed_in: bool) {
-        let previous = self.ivars().signed_in.replace(Some(signed_in));
+        let previous = self.ivars().account.signed_in.replace(Some(signed_in));
         if previous != Some(signed_in) {
             self.clear_account_identity();
             self.update_account_ui();
@@ -52,7 +52,7 @@ impl AppDelegate {
     pub(crate) fn on_account_photo(&self, url: &str, bytes: Vec<u8>) {
         let current = self
             .ivars()
-            .account_identity
+            .account.identity
             .borrow()
             .as_ref()
             .and_then(|identity| identity.photo.clone());
@@ -63,15 +63,15 @@ impl AppDelegate {
         else {
             return;
         };
-        *self.ivars().account_photo.borrow_mut() = Some(image);
+        *self.ivars().account.photo.borrow_mut() = Some(image);
         self.update_account_ui();
     }
 
     pub(crate) fn clear_account_identity(&self) {
-        *self.ivars().account_identity.borrow_mut() = None;
-        *self.ivars().account_photo.borrow_mut() = None;
-        self.ivars().account_lookup_pending.set(false);
-        self.ivars().account_lookup_attempted.set(false);
+        *self.ivars().account.identity.borrow_mut() = None;
+        *self.ivars().account.photo.borrow_mut() = None;
+        self.ivars().account.lookup_pending.set(false);
+        self.ivars().account.lookup_attempted.set(false);
         self.update_account_ui();
     }
 
@@ -83,10 +83,10 @@ impl AppDelegate {
 
     pub(crate) fn maybe_fetch_account_identity_in(&self, web: &WKWebView) {
         let ivars = self.ivars();
-        if ivars.signed_in.get() != Some(true)
-            || ivars.account_identity.borrow().is_some()
-            || ivars.account_lookup_pending.get()
-            || ivars.account_lookup_attempted.get()
+        if ivars.account.signed_in.get() != Some(true)
+            || ivars.account.identity.borrow().is_some()
+            || ivars.account.lookup_pending.get()
+            || ivars.account.lookup_attempted.get()
         {
             return;
         }
@@ -103,8 +103,8 @@ impl AppDelegate {
         {
             return;
         }
-        ivars.account_lookup_pending.set(true);
-        ivars.account_lookup_attempted.set(true);
+        ivars.account.lookup_pending.set(true);
+        ivars.account.lookup_attempted.set(true);
         unsafe {
             web.evaluateJavaScript_completionHandler(&ns(&web::account_identity_script()), None);
         }
@@ -115,8 +115,8 @@ impl AppDelegate {
         let Some(bar) = self.ivars().bar.get() else {
             return;
         };
-        let signed_in = self.ivars().signed_in.get() == Some(true);
-        let identity = self.ivars().account_identity.borrow();
+        let signed_in = self.ivars().account.signed_in.get() == Some(true);
+        let identity = self.ivars().account.identity.borrow();
         let display_identity = identity.as_ref().filter(|_| signed_in);
         let status = if let Some(identity) = display_identity {
             identity
@@ -142,7 +142,7 @@ impl AppDelegate {
         );
         let photo = self
             .ivars()
-            .account_photo
+            .account.photo
             .borrow()
             .clone()
             .filter(|_| display_identity.is_some());
@@ -188,6 +188,6 @@ impl AppDelegate {
             ));
         }
         bar.set_account(&status, photo.as_deref());
-        *self.ivars().account_menu.borrow_mut() = Some(menu);
+        *self.ivars().account.menu.borrow_mut() = Some(menu);
     }
 }

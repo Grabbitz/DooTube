@@ -1,8 +1,10 @@
 //! Opt-in lookups: send just artist and title, match duration locally.
 use crate::power_services::http_agent;
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::LazyLock, time::Duration};
 use url::Url;
+
+static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| http_agent(Duration::from_secs(6)));
 
 pub struct Match {
     pub source: &'static str,
@@ -11,7 +13,7 @@ pub struct Match {
 }
 
 fn get(url: Url) -> Option<Value> {
-    let mut response = http_agent(Duration::from_secs(6))
+    let mut response = HTTP
         .get(url.as_str())
         .header(
             "User-Agent",

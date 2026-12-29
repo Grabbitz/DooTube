@@ -35,7 +35,7 @@ impl AppDelegate {
         let ivars = self.ivars();
         if let Some(bottom) = ivars.notice_bottom.get() {
             bottom.setActive(
-                ivars.auto_next_target.borrow().is_some()
+                ivars.auto_next.target.borrow().is_some()
                     || ivars
                         .suggestions
                         .get()

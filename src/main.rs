@@ -10,6 +10,7 @@ mod core;
 mod crash_log;
 mod effects;
 mod google_domains;
+mod keychain;
 mod lifecycle;
 mod lists;
 mod lyrics;
@@ -169,50 +170,76 @@ struct AppIvars {
     /// The hidden bar is floating over the page for now.
     toolbar_peeking: Cell<bool>,
     suggestions: OnceCell<suggestions::Suggestions>,
-    appearance_preview: OnceCell<settings::AppearancePreview>,
-    hex_hint: OnceCell<Retained<NSTextField>>,
-    hex_invalid: Cell<bool>,
+    settings_ui: settings::SettingsUiState,
     toolbar_grip: OnceCell<Retained<NSBox>>,
     notice_bottom: OnceCell<Retained<NSLayoutConstraint>>,
-    queue_panel: OnceCell<Retained<NSBox>>,
-    queue_scrim: OnceCell<Retained<NSBox>>,
-    account_menu: RefCell<Option<Retained<NSMenu>>>,
-    /// Pane whose video is entering, in, or leaving fullscreen.
-    fullscreen_mode: Cell<Option<Mode>>,
-    /// The web view has moved onto the stage window.
-    stage_shown: Cell<bool>,
-    stage_leaving: Cell<bool>,
-    /// The page's id for the current full-screen request; replies carry it.
-    fullscreen_id: Cell<u64>,
-    /// Bumped by every zoom, so an interrupted zoom-out's completion doesn't end full screen.
-    zoom_generation: Cell<u64>,
-    /// Where the video sat on the page, in stage coordinates; the zoom starts and ends here.
-    stage_start: Cell<NSRect>,
-    /// Where the video sat on the page, in the main window's container; the video's last frame
-    /// is laid there while the page returns from full screen.
-    stage_player: Cell<NSRect>,
-    /// Presentation options to restore; set only when the stage hid the Dock and menu bar.
-    saved_presentation: Cell<Option<NSApplicationPresentationOptions>>,
-    stage: OnceCell<Stage>,
+    queue_drawer: OnceCell<ui::DrawerShell>,
+    account: AccountState,
+    fullscreen: lifecycle::FullscreenState,
     container: OnceCell<Retained<NSView>>,
     /// The accent-tinted frame around the page.
     backdrop: OnceCell<Retained<CAGradientLayer>>,
-    native_fullscreen: Cell<bool>,
     sidebar: OnceCell<Retained<NSTableView>>,
     placeholder: OnceCell<ui::Placeholder>,
     notice: OnceCell<ui::Notice>,
     auto_next_notice: OnceCell<ui::AutoNextNotice>,
     /// The video link under the last right-click in a page, with its title if the page had one.
     context_link: RefCell<Option<(Url, Option<String>)>>,
-    auto_next_target: RefCell<Option<(String, String)>>,
-    auto_next_fallback: RefCell<Option<(Url, String)>>,
-    auto_next_generation: Cell<u64>,
-    auto_next_seconds: Cell<u8>,
+    auto_next: AutoNextState,
+    media: MediaState,
+    now_playing: OnceCell<ui::NowPlayingCard>,
+    music_status_item: RefCell<Option<Retained<objc2_app_kit::NSStatusItem>>>,
+    /// Up Next thumbnails by URL, kept for the session; `None` while loading or after a failed
+    /// download, so each is fetched at most once.
+    thumbnails: RefCell<HashMap<String, Option<Retained<NSImage>>>>,
+    syncing_selection: Cell<bool>,
+    app_hidden: Cell<bool>,
+    window_minimized: Cell<bool>,
+    window_closed: Cell<bool>,
+    queue: RefCell<Queue>,
+    removed_video: RefCell<Option<(usize, core::QueueItem)>>,
+    /// Up Next → Lists, rebuilt whenever the lists change.
+    lists_menu: OnceCell<Retained<NSMenu>>,
+    /// Links handed to DooTube before its window was built.
+    pending_links: RefCell<Vec<String>>,
+    mini_player: OnceCell<mini_player::MiniPlayer>,
+    updater: OnceCell<Retained<AnyObject>>,
+    /// The image the chrome's accent comes from, and accents found so far by image URL
+    /// (`None` for a gray image).
+    accent_source: RefCell<Option<String>>,
+    accents: RefCell<HashMap<String, Option<Rgb>>>,
+    /// The gap a dragged Up Next row was last over, for one haptic tap per gap.
+    drop_row: Cell<NSInteger>,
+    bookmarks_panel: OnceCell<bookmarks::BookmarksPanel>,
+    lyrics_panel: OnceCell<lyrics::LyricsPanel>,
+    palette: OnceCell<palette::Palette>,
+    /// Carbon hot keys for the any-app shortcuts, and whether their handler is installed.
+    hot_keys: RefCell<Vec<*mut c_void>>,
+    hot_key_handler: Cell<bool>,
+}
+
+#[derive(Default)]
+struct AccountState {
+    menu: RefCell<Option<Retained<NSMenu>>>,
     /// `None` until the cookie store has been read once.
     signed_in: Cell<Option<bool>>,
-    account_identity: RefCell<Option<web::AccountIdentity>>,
+    identity: RefCell<Option<web::AccountIdentity>>,
     /// The active account's photo, once downloaded.
-    account_photo: RefCell<Option<Retained<NSImage>>>,
+    photo: RefCell<Option<Retained<NSImage>>>,
+    lookup_pending: Cell<bool>,
+    lookup_attempted: Cell<bool>,
+}
+
+#[derive(Default)]
+struct AutoNextState {
+    target: RefCell<Option<(String, String)>>,
+    fallback: RefCell<Option<(Url, String)>>,
+    generation: Cell<u64>,
+    seconds: Cell<u8>,
+}
+
+#[derive(Default)]
+struct MediaState {
     /// YouTube Music's player-bar track; an empty title means nothing is loaded.
     track: RefCell<web::Track>,
     last_music_track: OnceCell<RefCell<Option<music_resume::LastMusicTrack>>>,
@@ -225,58 +252,17 @@ struct AppIvars {
     lyrics: RefCell<lyrics::LyricsState>,
     lyrics_generation: Cell<u64>,
     lyrics_position: Cell<u64>,
-    now_playing: OnceCell<ui::NowPlayingCard>,
-    music_status_item: RefCell<Option<Retained<objc2_app_kit::NSStatusItem>>>,
-    /// Up Next thumbnails by URL, kept for the session; `None` while loading or after a failed
-    /// download, so each is fetched at most once.
-    thumbnails: RefCell<HashMap<String, Option<Retained<NSImage>>>>,
-    account_lookup_pending: Cell<bool>,
-    account_lookup_attempted: Cell<bool>,
-    syncing_selection: Cell<bool>,
-    app_hidden: Cell<bool>,
-    window_minimized: Cell<bool>,
-    window_closed: Cell<bool>,
-    queue: RefCell<Queue>,
-    removed_video: RefCell<Option<(usize, core::QueueItem)>>,
-    /// The drawer's heading: the open list's name.
-    queue_title: OnceCell<Retained<NSTextField>>,
-    /// Up Next → Lists, rebuilt whenever the lists change.
-    lists_menu: OnceCell<Retained<NSMenu>>,
-    /// Links handed to DooTube before its window was built.
-    pending_links: RefCell<Vec<String>>,
     /// The sleep timer: 0 off, minutes, or [`playback::SLEEP_END_OF_TRACK`].
     sleep_choice: Cell<isize>,
     /// The Music track the end-of-track timer waits out.
     sleep_track: RefCell<Option<String>>,
-    mini_player: OnceCell<mini_player::MiniPlayer>,
-    updater: OnceCell<Retained<AnyObject>>,
-    /// The image the chrome's accent comes from, and accents found so far by image URL
-    /// (`None` for a gray image).
-    accent_source: RefCell<Option<String>>,
-    accents: RefCell<HashMap<String, Option<Rgb>>>,
-    /// The gap a dragged Up Next row was last over, for one haptic tap per gap.
-    drop_row: Cell<NSInteger>,
-    /// Up Next is open (its panel may still be fading out).
-    queue_open: Cell<bool>,
-    bookmarks_panel: OnceCell<bookmarks::BookmarksPanel>,
-    lyrics_panel: OnceCell<lyrics::LyricsPanel>,
-    palette: OnceCell<palette::Palette>,
-    settings_window: RefCell<Option<Retained<NSWindow>>>,
-    /// Each Settings control with the key it edits, to show current values.
-    settings_controls: RefCell<Vec<(&'static str, Retained<NSControl>)>>,
-    /// Carbon hot keys for the any-app shortcuts, and whether their handler is installed.
-    hot_keys: RefCell<Vec<*mut c_void>>,
-    hot_key_handler: Cell<bool>,
 }
-
-/// Seconds for the video zoom into and out of fullscreen.
-const STAGE_ZOOM_SECONDS: f64 = 0.32;
 
 define_class!(
     /// Window that doesn't beep for keys a web page already acted on.
     #[unsafe(super(NSWindow, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
-    struct QuietWindow;
+    pub(crate) struct QuietWindow;
 
     impl QuietWindow {
         // WebKit hands every key the page didn't cancel back up the responder chain; YouTube acts
@@ -316,152 +302,6 @@ define_class!(
         }
     }
 );
-
-define_class!(
-    /// Borderless screen-sized window that shows only the video during page fullscreen.
-    #[unsafe(super(QuietWindow, NSWindow, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    struct StageWindow;
-
-    impl StageWindow {
-        // Borderless windows refuse key status by default, which would drop Escape and player keys.
-        #[unsafe(method(canBecomeKeyWindow))]
-        fn can_become_key_window(&self) -> bool {
-            true
-        }
-        #[unsafe(method(canBecomeMainWindow))]
-        fn can_become_main_window(&self) -> bool {
-            true
-        }
-    }
-);
-
-/// The video fullscreen stage: its window, the black backdrop that fades in behind the video, and
-/// a snapshot that stands in for the page in the main window while the web view is on stage.
-struct Stage {
-    window: Retained<StageWindow>,
-    backdrop: Retained<NSBox>,
-    /// Layer-backed parent of the web view; the zoom animates only its layer transform, so
-    /// WebKit never relayouts mid-animation.
-    host: Retained<NSView>,
-    snapshot: Retained<NSImageView>,
-    /// The video's frame as the zoom-out ended, laid over `snapshot` at the player's spot so the
-    /// page doesn't flash back to the frame from when full screen began.
-    frame: Retained<NSImageView>,
-}
-
-impl Stage {
-    /// Transform that shrinks the full-size stage so its video sits exactly over `target`,
-    /// the player's rect on the page (both in stage coordinates).
-    fn zoom_transform(&self, target: NSRect) -> CATransform3D {
-        let size = self.host.bounds().size;
-        let Some(layer) = self.host.layer() else {
-            return unsafe { CATransform3DIdentity };
-        };
-        // The fullscreen video is letterboxed or pillarboxed to the player's aspect ratio.
-        let aspect = target.size.width / target.size.height.max(1.);
-        let video_width = if size.width / size.height.max(1.) > aspect {
-            size.height * aspect
-        } else {
-            size.width
-        };
-        let scale = target.size.width / video_width.max(1.);
-        let anchor = layer.anchorPoint();
-        let (ax, ay) = (anchor.x * size.width, anchor.y * size.height);
-        let mut transform = unsafe { CATransform3DIdentity };
-        transform.m11 = scale;
-        transform.m22 = scale;
-        transform.m41 =
-            target.origin.x + target.size.width / 2. - ax - scale * (size.width / 2. - ax);
-        transform.m42 =
-            target.origin.y + target.size.height / 2. - ay - scale * (size.height / 2. - ay);
-        transform
-    }
-
-    /// Zooms the video in (to full screen) or out (to `start`, the player's rect) on the GPU,
-    /// fading the backdrop with it, then runs `done`. Without `from` it continues from wherever an
-    /// interrupted zoom is now, taking only the remaining share of the duration, so quick repeated
-    /// toggles reverse smoothly.
-    fn zoom(
-        &self,
-        start: CATransform3D,
-        zoom_in: bool,
-        from: Option<CATransform3D>,
-        done: Option<&block2::DynBlock<dyn Fn()>>,
-    ) {
-        let (Some(host), Some(backdrop)) = (self.host.layer(), self.backdrop.layer()) else {
-            if let Some(done) = done {
-                done.call(());
-            }
-            return;
-        };
-        let identity = unsafe { CATransform3DIdentity };
-        let (to, backdrop_to) = if zoom_in { (identity, 1.) } else { (start, 0.) };
-        let current = from.unwrap_or_else(|| {
-            unsafe { host.presentationLayer() }
-                .map_or_else(|| host.transform(), |layer| layer.transform())
-        });
-        let current_opacity = if from.is_some() {
-            1. - backdrop_to
-        } else {
-            unsafe { backdrop.presentationLayer() }
-                .map_or_else(|| backdrop.opacity(), |layer| layer.opacity()) as f64
-        };
-        // 0 = at the player's rect, 1 = full screen.
-        let span = 1. - start.m11;
-        let progress = if span.abs() < 1e-6 {
-            1.
-        } else {
-            ((current.m11 - start.m11) / span).clamp(0., 1.)
-        };
-        let remaining = if zoom_in { 1. - progress } else { progress };
-        let duration = (STAGE_ZOOM_SECONDS * remaining).max(0.06);
-        // A fresh zoom eases in and out; a reversal is already moving, so it only eases out.
-        let curve = CAMediaTimingFunction::functionWithName(unsafe {
-            if from.is_some() {
-                kCAMediaTimingFunctionEaseInEaseOut
-            } else {
-                kCAMediaTimingFunctionEaseOut
-            }
-        });
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        unsafe { CATransaction::setCompletionBlock(done) };
-        host.setTransform(to);
-        self.backdrop.setAlphaValue(backdrop_to);
-        backdrop.setOpacity(backdrop_to as f32);
-        let zoom = CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform")));
-        unsafe {
-            zoom.setFromValue(Some(&NSValue::valueWithCATransform3D(current)));
-            zoom.setToValue(Some(&NSValue::valueWithCATransform3D(to)));
-        }
-        let fade = CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
-        unsafe {
-            fade.setFromValue(Some(&NSNumber::new_f64(current_opacity)));
-            fade.setToValue(Some(&NSNumber::new_f64(backdrop_to)));
-        }
-        for (layer, animation, key) in [
-            (&host, &zoom, ns_string!("zoom")),
-            (&backdrop, &fade, ns_string!("fade")),
-        ] {
-            animation.setDuration(duration);
-            animation.setTimingFunction(Some(&curve));
-            layer.addAnimation_forKey(animation, Some(key));
-        }
-        CATransaction::commit();
-    }
-
-    fn reset_zoom(&self) {
-        if let Some(host) = self.host.layer() {
-            CATransaction::begin();
-            CATransaction::setDisableActions(true);
-            host.removeAllAnimations();
-            host.setTransform(unsafe { CATransform3DIdentity });
-            CATransaction::commit();
-        }
-        self.host.setAlphaValue(1.);
-    }
-}
 
 define_class!(
     #[unsafe(super = NSObject)]
@@ -559,8 +399,8 @@ define_class!(
         }
         #[unsafe(method(webView:didCommitNavigation:))]
         fn did_commit_navigation(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
-            if self.ivars().fullscreen_mode.get().is_some()
-                && self.ivars().fullscreen_mode.get() == self.mode_of(web_view)
+            if self.ivars().fullscreen.mode.get().is_some()
+                && self.ivars().fullscreen.mode.get() == self.mode_of(web_view)
             {
                 self.exit_video_fullscreen(false);
             }
@@ -584,7 +424,7 @@ define_class!(
                 let loaded = url.as_ref().and_then(video_id);
                 // A watch page finished loading: consume a pending restore for it, if any.
                 if let Some(id) = loaded
-                    && self.ivars().pending_music_play.borrow_mut().take() == Some(id.clone())
+                    && self.ivars().media.pending_music_play.borrow_mut().take() == Some(id.clone())
                 {
                     run_js(web_view, &web::music_restore_play_script(&id));
                 }
@@ -652,14 +492,14 @@ define_class!(
                 Some(PageMessage::AccountIdentity { response })
                     if self.mode_of(&web).is_some()
                         && is_youtube_main_frame(message)
-                        && self.ivars().signed_in.get() == Some(true)
-                        && self.ivars().account_lookup_pending.get() =>
+                        && self.ivars().account.signed_in.get() == Some(true)
+                        && self.ivars().account.lookup_pending.get() =>
                 {
-                    self.ivars().account_lookup_pending.set(false);
+                    self.ivars().account.lookup_pending.set(false);
                     let identity = web::parse_account_identity(&response);
                     let photo = identity.as_ref().and_then(|identity| identity.photo.clone());
-                    *self.ivars().account_identity.borrow_mut() = identity;
-                    *self.ivars().account_photo.borrow_mut() = None;
+                    *self.ivars().account.identity.borrow_mut() = identity;
+                    *self.ivars().account.photo.borrow_mut() = None;
                     self.update_account_ui();
                     if let Some(url) = photo {
                         load_image(url, AppDelegate::on_account_photo);
@@ -775,12 +615,12 @@ define_class!(
         }
         #[unsafe(method(windowWillEnterFullScreen:))]
         fn window_will_enter_full_screen(&self, _notification: &NSNotification) {
-            self.ivars().native_fullscreen.set(true);
+            self.ivars().fullscreen.native_fullscreen.set(true);
             self.prepare_window_fullscreen();
         }
         #[unsafe(method(windowDidExitFullScreen:))]
         fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
-            self.ivars().native_fullscreen.set(false);
+            self.ivars().fullscreen.native_fullscreen.set(false);
             self.finish_window_fullscreen();
             self.exit_video_fullscreen_from_external_transition();
         }
@@ -796,13 +636,13 @@ define_class!(
         }
         #[unsafe(method(windowDidFailToEnterFullScreen:))]
         fn window_did_fail_to_enter_full_screen(&self, _window: &NSWindow) {
-            self.ivars().native_fullscreen.set(false);
+            self.ivars().fullscreen.native_fullscreen.set(false);
             self.finish_window_fullscreen();
             self.exit_video_fullscreen_from_external_transition();
         }
         #[unsafe(method(windowDidFailToExitFullScreen:))]
         fn window_did_fail_to_exit_full_screen(&self, _window: &NSWindow) {
-            self.ivars().native_fullscreen.set(true);
+            self.ivars().fullscreen.native_fullscreen.set(true);
             self.prepare_window_fullscreen();
         }
     }
@@ -1031,9 +871,7 @@ define_class!(
             if let (Some(bar), Some(window)) = (self.ivars().bar.get(), self.ivars().window.get()) {
                 if self.toolbar_tucked() {
                     // Their dimming would cover the floating bar.
-                    self.set_queue_visible(false);
-                    self.set_bookmarks_visible(false);
-                    self.set_lyrics_visible(false);
+                    self.close_all_drawers();
                     self.peek_toolbar(0.3);
                 }
                 // Also selects the text already there.
@@ -1067,7 +905,7 @@ define_class!(
         }
         #[unsafe(method(toggleQueue:))]
         fn action_toggle_queue(&self, _sender: Option<&AnyObject>) {
-            self.set_queue_visible(!self.ivars().queue_open.get());
+            self.set_queue_visible(!self.queue_visible());
         }
         #[unsafe(method(toggleToolbar:))]
         fn action_toggle_toolbar(&self, _sender: Option<&AnyObject>) {
@@ -1103,7 +941,7 @@ define_class!(
         }
         #[unsafe(method(showAccountMenu:))]
         fn action_account_menu(&self, _sender: Option<&AnyObject>) {
-            let menu = self.ivars().account_menu.borrow().clone();
+            let menu = self.ivars().account.menu.borrow().clone();
             if let (Some(menu), Some(bar)) = (menu, self.ivars().bar.get()) {
                 menu.popUpMenuPositioningItem_atLocation_inView(
                     None, NSPoint::new(0., 0.), Some(&bar.account),
@@ -1210,7 +1048,7 @@ define_class!(
         }
         #[unsafe(method(previewSection:))]
         fn preview_section(&self, sender: &objc2_app_kit::NSPopUpButton) {
-            if let Some(preview) = self.ivars().appearance_preview.get() {
+            if let Some(preview) = self.ivars().settings_ui.appearance_preview.get() {
                 preview.set_mode(if sender.indexOfSelectedItem() == 0 { Mode::YouTube } else { Mode::Music });
             }
         }
@@ -1438,76 +1276,42 @@ impl AppDelegate {
             mode: Cell::new(Mode::YouTube),
             bar: OnceCell::new(),
             suggestions: OnceCell::new(),
-            appearance_preview: OnceCell::new(),
-            hex_hint: OnceCell::new(),
-            hex_invalid: Cell::new(false),
+            settings_ui: settings::SettingsUiState::default(),
             toolbar_grip: OnceCell::new(),
             notice_bottom: OnceCell::new(),
-            queue_panel: OnceCell::new(),
-            queue_scrim: OnceCell::new(),
-            account_menu: RefCell::new(None),
+            queue_drawer: OnceCell::new(),
             toolbar_tops: OnceCell::new(),
             toolbar_peeking: Cell::new(false),
-            fullscreen_mode: Cell::new(None),
-            stage_shown: Cell::new(false),
-            stage_leaving: Cell::new(false),
-            fullscreen_id: Cell::new(0),
-            zoom_generation: Cell::new(0),
-            stage_start: Cell::new(NSRect::ZERO),
-            stage_player: Cell::new(NSRect::ZERO),
-            saved_presentation: Cell::new(None),
-            stage: OnceCell::new(),
+            account: AccountState::default(),
+            fullscreen: lifecycle::FullscreenState::default(),
             container: OnceCell::new(),
             backdrop: OnceCell::new(),
-            native_fullscreen: Cell::new(false),
             sidebar: OnceCell::new(),
             placeholder: OnceCell::new(),
             notice: OnceCell::new(),
             auto_next_notice: OnceCell::new(),
             context_link: RefCell::new(None),
-            auto_next_target: RefCell::new(None),
-            auto_next_fallback: RefCell::new(None),
-            auto_next_generation: Cell::new(0),
-            auto_next_seconds: Cell::new(0),
-            signed_in: Cell::new(None),
-            account_identity: RefCell::new(None),
-            account_photo: RefCell::new(None),
-            track: RefCell::new(web::Track::default()),
-            last_music_track: OnceCell::new(),
-            pending_music_play: RefCell::new(None),
-            artwork: RefCell::new(None),
-            youtube_playback: RefCell::new(web::YouTubePlayback::default()),
-            youtube_artwork: RefCell::new(None),
-            lyrics: RefCell::new(lyrics::LyricsState::default()),
-            lyrics_generation: Cell::new(0),
-            lyrics_position: Cell::new(0),
+            auto_next: AutoNextState::default(),
+            media: MediaState::default(),
             now_playing: OnceCell::new(),
             music_status_item: RefCell::new(None),
             thumbnails: RefCell::new(HashMap::new()),
-            account_lookup_pending: Cell::new(false),
-            account_lookup_attempted: Cell::new(false),
             syncing_selection: Cell::new(false),
             app_hidden: Cell::new(false),
             window_minimized: Cell::new(false),
             window_closed: Cell::new(false),
             queue: RefCell::new(load_state()),
             removed_video: RefCell::default(),
-            queue_title: OnceCell::new(),
             lists_menu: OnceCell::new(),
             pending_links: RefCell::new(Vec::new()),
-            sleep_choice: Cell::new(0),
-            sleep_track: RefCell::new(None),
             mini_player: OnceCell::new(),
             updater: OnceCell::new(),
             accent_source: RefCell::new(None),
             accents: RefCell::new(HashMap::new()),
             drop_row: Cell::new(-1),
-            queue_open: Cell::new(false),
             bookmarks_panel: OnceCell::new(),
             lyrics_panel: OnceCell::new(),
             palette: OnceCell::new(),
-            settings_window: RefCell::new(None),
-            settings_controls: RefCell::new(Vec::new()),
             hot_keys: RefCell::new(Vec::new()),
             hot_key_handler: Cell::new(false),
         });
@@ -1515,14 +1319,37 @@ impl AppDelegate {
     }
 }
 
-/// Downloads a small file off the main thread, then hands a successful result to
+static IMAGE_HTTP: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(3)
+        .http_status_as_error(false)
+        .build()
+        .into()
+});
+
+/// Downloads a small image off the main thread, then hands a successful result to
 /// `done` on the app delegate.
 fn load_image(url: String, done: impl FnOnce(&AppDelegate, &str, Vec<u8>) + Send + 'static) {
-    // ponytail: one small image per account or track, so a plain blocking fetch on a worker thread.
     std::thread::spawn(move || {
-        let Some(bytes) = NSURL::URLWithString(&ns(&url))
-            .and_then(|target| NSData::dataWithContentsOfURL(&target))
-            .map(|data| data.to_vec())
+        let Ok(mut response) = IMAGE_HTTP.get(&url).call() else {
+            return;
+        };
+        if !response.status().is_success() {
+            return;
+        }
+        let Ok(bytes) = response
+            .body_mut()
+            .with_config()
+            .limit(10 * 1024 * 1024)
+            .read_to_vec()
         else {
             return;
         };

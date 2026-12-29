@@ -72,6 +72,7 @@ impl Suggestions {
         stack.setTranslatesAutoresizingMaskIntoConstraints(false);
         root.addSubview(&stack);
         content.addSubview(&root);
+        ui::pin_edges(&stack, &root);
         ui::activate(&[
             root.topAnchor()
                 .constraintEqualToAnchor_constant(&search.bottomAnchor(), 6.),
@@ -79,16 +80,6 @@ impl Suggestions {
                 .constraintEqualToAnchor(&search.leadingAnchor()),
             root.trailingAnchor()
                 .constraintEqualToAnchor(&search.trailingAnchor()),
-            stack.topAnchor().constraintEqualToAnchor(&root.topAnchor()),
-            stack
-                .bottomAnchor()
-                .constraintEqualToAnchor(&root.bottomAnchor()),
-            stack
-                .leadingAnchor()
-                .constraintEqualToAnchor(&root.leadingAnchor()),
-            stack
-                .trailingAnchor()
-                .constraintEqualToAnchor(&root.trailingAnchor()),
         ]);
         Self {
             root,

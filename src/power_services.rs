@@ -1,7 +1,9 @@
 //! Bounded, credential-safe connections for explicitly enabled Power features.
-use crate::power_prefs::Connection;
+use crate::{
+    core::{is_video_id, parse_service_endpoint, sha256_prefix4},
+    power_prefs::Connection,
+};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{LazyLock, Mutex},
@@ -24,28 +26,6 @@ struct DeArrowEntry {
 
 static DEARROW_CACHE: LazyLock<Mutex<HashMap<String, Option<DeArrowEntry>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn endpoint(value: &str) -> Result<Url, String> {
-    if value.len() > 2048 || value.contains(['?', '#']) || value.chars().any(char::is_control) {
-        return Err("Invalid service endpoint.".into());
-    }
-    let url = Url::parse(value).map_err(|_| "Invalid service endpoint.")?;
-    let authority = value
-        .split_once("://")
-        .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
-        .unwrap_or("");
-    if authority.contains('@')
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.host_str().is_none()
-        || !(url.scheme() == "https"
-            || (url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
-    {
-        return Err("Service endpoint must use HTTPS or HTTP on loopback, without credentials, query, or fragment.".into());
-    }
-    Ok(url)
-}
 
 pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -80,19 +60,12 @@ fn read_response(mut response: ureq::http::Response<ureq::Body>) -> Result<Value
     serde_json::from_str(&body).map_err(|_| "Service returned invalid JSON.".into())
 }
 
-fn is_valid_video_id(id: &str) -> bool {
-    id.len() == 11
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 fn video_id(m: &Value) -> Result<&str, String> {
     let id = m
         .get("id")
         .and_then(Value::as_str)
         .ok_or("Invalid video ID.")?;
-    if !is_valid_video_id(id) {
+    if !is_video_id(id) {
         return Err("Invalid video ID.".into());
     }
     Ok(id)
@@ -111,7 +84,7 @@ pub(crate) fn request(m: &Value, cfg: &Connection) -> Result<Value, String> {
             .iter()
             .filter_map(|v| {
                 v.as_str()
-                    .filter(|id| is_valid_video_id(id))
+                    .filter(|id| is_video_id(id))
                     .map(str::to_owned)
             })
             .take(20)
@@ -131,7 +104,7 @@ pub(crate) fn request(m: &Value, cfg: &Connection) -> Result<Value, String> {
             if requested != cfg.endpoint {
                 return Err("Service configuration changed.".into());
             }
-            let url = endpoint(&cfg.endpoint)?;
+            let url = parse_service_endpoint(&cfg.endpoint)?;
             let transcript = m
                 .get("transcript")
                 .and_then(Value::as_str)
@@ -192,11 +165,6 @@ fn dislikes(id: &str, base: &str) -> Result<Value, String> {
         .filter(|n| *n <= 9_007_199_254_740_991)
         .ok_or("No dislike estimate available.")?;
     Ok(json!({"ok":true,"count":count}))
-}
-
-fn dearrow_prefix(id: &str) -> String {
-    let digest = Sha256::digest(id.as_bytes());
-    format!("{:02x}{:02x}", digest[0], digest[1])
 }
 
 fn clean_dearrow_title(raw: &str) -> String {
@@ -279,7 +247,7 @@ fn dearrow(
                 }
             } else {
                 missing_by_prefix
-                    .entry(dearrow_prefix(id))
+                    .entry(sha256_prefix4(id))
                     .or_default()
                     .push(id.clone());
             }
@@ -287,7 +255,7 @@ fn dearrow(
     } else {
         for id in ids {
             missing_by_prefix
-                .entry(dearrow_prefix(id))
+                .entry(sha256_prefix4(id))
                 .or_default()
                 .push(id.clone());
         }
@@ -432,7 +400,7 @@ mod tests {
             "https://example.com/#x",
             "file:///tmp/a",
         ] {
-            assert!(endpoint(url).is_err(), "{url}");
+            assert!(parse_service_endpoint(url).is_err(), "{url}");
         }
         let cfg = cfg("https://example.com/chat".into());
         assert!(request(&message("https://other.example/chat"), &cfg).is_err());
@@ -494,7 +462,7 @@ mod tests {
         let thumb = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail";
         let result = dearrow(&["abcdefghijk".into()], &base, thumb, false).unwrap();
         let sent = server.join().unwrap();
-        let prefix = dearrow_prefix("abcdefghijk");
+        let prefix = sha256_prefix4("abcdefghijk");
         assert!(sent.contains(&format!("/api/branding/{prefix}")));
         assert!(!sent.contains("abcdefghijk"));
         assert_eq!(
