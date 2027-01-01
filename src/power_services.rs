@@ -82,11 +82,7 @@ pub(crate) fn request(m: &Value, cfg: &Connection) -> Result<Value, String> {
             .and_then(Value::as_array)
             .ok_or("Invalid video ID list.")?
             .iter()
-            .filter_map(|v| {
-                v.as_str()
-                    .filter(|id| is_video_id(id))
-                    .map(str::to_owned)
-            })
+            .filter_map(|v| v.as_str().filter(|id| is_video_id(id)).map(str::to_owned))
             .take(20)
             .collect();
         if ids.is_empty() {

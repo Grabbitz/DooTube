@@ -52,7 +52,8 @@ impl AppDelegate {
     pub(crate) fn on_account_photo(&self, url: &str, bytes: Vec<u8>) {
         let current = self
             .ivars()
-            .account.identity
+            .account
+            .identity
             .borrow()
             .as_ref()
             .and_then(|identity| identity.photo.clone());
@@ -142,7 +143,8 @@ impl AppDelegate {
         );
         let photo = self
             .ivars()
-            .account.photo
+            .account
+            .photo
             .borrow()
             .clone()
             .filter(|_| display_identity.is_some());

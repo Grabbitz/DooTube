@@ -1,5 +1,8 @@
 //! Shared floating side-drawer shell (scrim, glass panel, header, close button, and transitions).
-use objc2::{rc::Retained, runtime::{AnyObject, Sel}};
+use objc2::{
+    rc::Retained,
+    runtime::{AnyObject, Sel},
+};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSBox, NSBoxType, NSButton, NSColor, NSEventModifierFlags,
     NSLineBreakMode, NSTextField, NSTitlePosition, NSView,

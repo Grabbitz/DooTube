@@ -33,7 +33,9 @@ impl AppDelegate {
             let saved = settings::load_json::<LastMusicTrack>("LastMusicTrack")
                 .ok()
                 .flatten()
-                .filter(|track| core::is_video_id(&track.video_id) && !track.title.trim().is_empty());
+                .filter(|track| {
+                    core::is_video_id(&track.video_id) && !track.title.trim().is_empty()
+                });
             RefCell::new(saved)
         })
     }

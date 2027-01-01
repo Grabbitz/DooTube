@@ -593,7 +593,8 @@ impl AppDelegate {
                     ("play.fill", "Play")
                 };
                 let img = ivars
-                    .media.youtube_artwork
+                    .media
+                    .youtube_artwork
                     .borrow()
                     .as_ref()
                     .map(|(_, image)| image.clone());
@@ -607,7 +608,8 @@ impl AppDelegate {
                     ("play.fill", "Play")
                 };
                 let img = ivars
-                    .media.artwork
+                    .media
+                    .artwork
                     .borrow()
                     .as_ref()
                     .map(|(_, image)| image.clone());

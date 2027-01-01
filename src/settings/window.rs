@@ -9,8 +9,8 @@ use objc2_foundation::NSUserDefaults;
 
 use super::{
     ACCENT, APP_FONT, AUDIO_ONLY, AUTO_NEXT, CHECK_UPDATES, CUSTOM_ACCENT, DOCK_BADGE,
-    EXTRA_LYRICS, FOCUS, GLOBAL_KEYS, HIDE_SHORTS, Kind, LAST_SECTION, LOOP, MUSIC_MENU_BAR,
-    PANES, QUALITY, REDUCE_MOTION, RESUME, SPONSORBLOCK, START_SECTION, Setting, TOOLBAR_HIDDEN,
+    EXTRA_LYRICS, FOCUS, GLOBAL_KEYS, HIDE_SHORTS, Kind, LAST_SECTION, LOOP, MUSIC_MENU_BAR, PANES,
+    QUALITY, REDUCE_MOTION, RESUME, SPONSORBLOCK, START_SECTION, Setting, TOOLBAR_HIDDEN,
     TOOLBAR_NAVIGATION, TOOLBAR_QUEUE_COUNT, TOOLBAR_SPACING, TOOLBAR_TOOLS, TOOLBAR_VIDEO_ACTIONS,
     app_font, choice,
     color::{PRESET_SWATCHES, custom_accent, hex_color, parse_hex},
@@ -299,146 +299,145 @@ impl AppDelegate {
                     heading.into_super().into_super(),
                 ]));
             }
-            let (label, control): (Retained<NSView>, Retained<NSControl>) = match setting.kind {
-                Kind::Toggle(_) => {
-                    let switch = ui::ToggleSwitch::new(
-                        mtm,
-                        setting.title,
-                        flag(setting.key),
-                        Some(target),
-                        Some(sel!(settingChanged:)),
-                    );
-                    self.ivars()
-                        .settings_ui
-                        .controls
-                        .borrow_mut()
-                        .push(SettingControl::Toggle {
-                            key: setting.key,
-                            switch: switch.clone(),
-                        });
-                    let title = NSButton::new(mtm);
-                    title.setBordered(false);
-                    title.setTitle(&ns(setting.title));
-                    typography::regular(&title, 13.);
-                    title.setAlignment(objc2_app_kit::NSTextAlignment::Left);
-                    title.setContentTintColor(Some(&NSColor::labelColor()));
-                    title.setTranslatesAutoresizingMaskIntoConstraints(false);
-                    unsafe {
-                        title.setTarget(Some(&switch));
-                        title.setAction(Some(sel!(performClick:)));
-                    }
-                    (
-                        title.into_super().into_super(),
-                        switch.into_super().into_super(),
-                    )
-                }
-                Kind::Color => {
-                    let well = NSColorWell::new(mtm);
-                    well.setColorWellStyle(NSColorWellStyle::Expanded);
-                    well.setSupportsAlpha(false);
-                    well.setContinuous(false);
-                    well.setAccessibilityLabel(Some(&ns(setting.title)));
-                    unsafe {
-                        well.setTarget(Some(target));
-                        well.setAction(Some(sel!(settingChanged:)));
-                    }
-                    self.ivars()
-                        .settings_ui
-                        .controls
-                        .borrow_mut()
-                        .push(SettingControl::ColorWell(well.clone()));
-                    let label =
-                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
-                    (label.into_super().into_super(), well.into_super())
-                }
-                Kind::Text(secure) => {
-                    let field: Retained<NSTextField> = if secure {
-                        NSSecureTextField::new(mtm).into_super()
-                    } else {
-                        NSTextField::new(mtm)
-                    };
-                    unsafe {
-                        field.setTarget(Some(target));
-                        field.setAction(Some(sel!(settingChanged:)));
-                    }
-                    field.setPlaceholderString(Some(&ns(if secure {
-                        "Unchanged — enter a replacement"
-                    } else {
-                        setting.title
-                    })));
-                    ui::activate(&[field.widthAnchor().constraintEqualToConstant(350.)]);
-                    self.ivars().settings_ui.controls.borrow_mut().push(
-                        SettingControl::TextField {
-                            key: setting.key,
-                            secret: secure,
-                            field: field.clone(),
-                        },
-                    );
-                    let label =
-                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
-                    (label.into_super().into_super(), field.into_super())
-                }
-                Kind::Choice(options) => {
-                    let popup = NSPopUpButton::new(mtm);
-                    for (title, _) in options {
-                        popup.addItemWithTitle(&ns(title));
-                    }
-                    typography::popup(&popup);
-                    unsafe {
-                        popup.setTarget(Some(target));
-                        popup.setAction(Some(sel!(settingChanged:)));
-                    }
-                    self.ivars().settings_ui.controls.borrow_mut().push(
-                        SettingControl::ChoicePopup {
-                            key: setting.key,
-                            options,
-                            popup: popup.clone(),
-                        },
-                    );
-                    let label =
-                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
-                    (
-                        label.into_super().into_super(),
-                        popup.into_super().into_super(),
-                    )
-                }
-                Kind::Font => {
-                    let popup = NSPopUpButton::new(mtm);
-                    popup.setAccessibilityLabel(Some(&ns(setting.title)));
-                    popup.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
-                    ui::activate(&[popup.widthAnchor().constraintEqualToConstant(224.)]);
-                    load_font_families(&popup, mtm);
-                    typography::popup(&popup);
-                    unsafe {
-                        popup.setTarget(Some(target));
-                        popup.setAction(Some(sel!(settingChanged:)));
-                    }
-                    self.ivars()
-                        .settings_ui
-                        .controls
-                        .borrow_mut()
-                        .push(SettingControl::FontPopup(popup.clone()));
-                    let label =
-                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
-                    (
-                        label.into_super().into_super(),
-                        popup.into_super().into_super(),
-                    )
-                }
-                Kind::Button(title) => {
-                    let button = unsafe {
-                        NSButton::buttonWithTitle_target_action(
-                            &ns(title),
+            let (label, control): (Retained<NSView>, Retained<NSControl>) =
+                match setting.kind {
+                    Kind::Toggle(_) => {
+                        let switch = ui::ToggleSwitch::new(
+                            mtm,
+                            setting.title,
+                            flag(setting.key),
                             Some(target),
                             Some(sel!(settingChanged:)),
-                            mtm,
+                        );
+                        self.ivars().settings_ui.controls.borrow_mut().push(
+                            SettingControl::Toggle {
+                                key: setting.key,
+                                switch: switch.clone(),
+                            },
+                        );
+                        let title = NSButton::new(mtm);
+                        title.setBordered(false);
+                        title.setTitle(&ns(setting.title));
+                        typography::regular(&title, 13.);
+                        title.setAlignment(objc2_app_kit::NSTextAlignment::Left);
+                        title.setContentTintColor(Some(&NSColor::labelColor()));
+                        title.setTranslatesAutoresizingMaskIntoConstraints(false);
+                        unsafe {
+                            title.setTarget(Some(&switch));
+                            title.setAction(Some(sel!(performClick:)));
+                        }
+                        (
+                            title.into_super().into_super(),
+                            switch.into_super().into_super(),
                         )
-                    };
-                    let label =
-                        NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
-                    (label.into_super().into_super(), button.into_super())
-                }
-            };
+                    }
+                    Kind::Color => {
+                        let well = NSColorWell::new(mtm);
+                        well.setColorWellStyle(NSColorWellStyle::Expanded);
+                        well.setSupportsAlpha(false);
+                        well.setContinuous(false);
+                        well.setAccessibilityLabel(Some(&ns(setting.title)));
+                        unsafe {
+                            well.setTarget(Some(target));
+                            well.setAction(Some(sel!(settingChanged:)));
+                        }
+                        self.ivars()
+                            .settings_ui
+                            .controls
+                            .borrow_mut()
+                            .push(SettingControl::ColorWell(well.clone()));
+                        let label =
+                            NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                        (label.into_super().into_super(), well.into_super())
+                    }
+                    Kind::Text(secure) => {
+                        let field: Retained<NSTextField> = if secure {
+                            NSSecureTextField::new(mtm).into_super()
+                        } else {
+                            NSTextField::new(mtm)
+                        };
+                        unsafe {
+                            field.setTarget(Some(target));
+                            field.setAction(Some(sel!(settingChanged:)));
+                        }
+                        field.setPlaceholderString(Some(&ns(if secure {
+                            "Unchanged — enter a replacement"
+                        } else {
+                            setting.title
+                        })));
+                        ui::activate(&[field.widthAnchor().constraintEqualToConstant(350.)]);
+                        self.ivars().settings_ui.controls.borrow_mut().push(
+                            SettingControl::TextField {
+                                key: setting.key,
+                                secret: secure,
+                                field: field.clone(),
+                            },
+                        );
+                        let label =
+                            NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                        (label.into_super().into_super(), field.into_super())
+                    }
+                    Kind::Choice(options) => {
+                        let popup = NSPopUpButton::new(mtm);
+                        for (title, _) in options {
+                            popup.addItemWithTitle(&ns(title));
+                        }
+                        typography::popup(&popup);
+                        unsafe {
+                            popup.setTarget(Some(target));
+                            popup.setAction(Some(sel!(settingChanged:)));
+                        }
+                        self.ivars().settings_ui.controls.borrow_mut().push(
+                            SettingControl::ChoicePopup {
+                                key: setting.key,
+                                options,
+                                popup: popup.clone(),
+                            },
+                        );
+                        let label =
+                            NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                        (
+                            label.into_super().into_super(),
+                            popup.into_super().into_super(),
+                        )
+                    }
+                    Kind::Font => {
+                        let popup = NSPopUpButton::new(mtm);
+                        popup.setAccessibilityLabel(Some(&ns(setting.title)));
+                        popup.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+                        ui::activate(&[popup.widthAnchor().constraintEqualToConstant(224.)]);
+                        load_font_families(&popup, mtm);
+                        typography::popup(&popup);
+                        unsafe {
+                            popup.setTarget(Some(target));
+                            popup.setAction(Some(sel!(settingChanged:)));
+                        }
+                        self.ivars()
+                            .settings_ui
+                            .controls
+                            .borrow_mut()
+                            .push(SettingControl::FontPopup(popup.clone()));
+                        let label =
+                            NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                        (
+                            label.into_super().into_super(),
+                            popup.into_super().into_super(),
+                        )
+                    }
+                    Kind::Button(title) => {
+                        let button = unsafe {
+                            NSButton::buttonWithTitle_target_action(
+                                &ns(title),
+                                Some(target),
+                                Some(sel!(settingChanged:)),
+                                mtm,
+                            )
+                        };
+                        let label =
+                            NSTextField::labelWithString(&ns(&format!("{}:", setting.title)), mtm);
+                        (label.into_super().into_super(), button.into_super())
+                    }
+                };
             if let Some(field) = label.downcast_ref::<NSTextField>() {
                 typography::native(field);
             }
@@ -600,7 +599,11 @@ impl AppDelegate {
             row.addArrangedSubview(&preview.section);
             row.addArrangedSubview(&preview.strip);
             view.addArrangedSubview(&row);
-            self.ivars().settings_ui.appearance_preview.set(preview).ok();
+            self.ivars()
+                .settings_ui
+                .appearance_preview
+                .set(preview)
+                .ok();
         }
         view.addArrangedSubview(&grid);
         ui::activate(&[view
@@ -634,7 +637,8 @@ impl AppDelegate {
                     }
                 }
                 SettingControl::HexField(field) => {
-                    if field.currentEditor().is_none() && !self.ivars().settings_ui.hex_invalid.get()
+                    if field.currentEditor().is_none()
+                        && !self.ivars().settings_ui.hex_invalid.get()
                     {
                         field.setStringValue(&ns(&hex_color(custom_accent())));
                     }

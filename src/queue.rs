@@ -123,7 +123,8 @@ impl AppDelegate {
     pub(crate) fn play_auto_next(&self) {
         let target = self
             .ivars()
-            .auto_next.target
+            .auto_next
+            .target
             .borrow()
             .as_ref()
             .map(|(url, _)| url.clone());

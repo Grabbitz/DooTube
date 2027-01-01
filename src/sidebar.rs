@@ -399,7 +399,13 @@ impl AppDelegate {
                 || !self.ivars().media.track.borrow().title.is_empty()
                 || self.last_music_track().borrow().is_some()
                 || (settings::flag(settings::AUDIO_ONLY)
-                    && !self.ivars().media.youtube_playback.borrow().video_id.is_empty())
+                    && !self
+                        .ivars()
+                        .media
+                        .youtube_playback
+                        .borrow()
+                        .video_id
+                        .is_empty())
         } else if action == sel!(continueListening:) {
             let saved = self.last_music_track().borrow();
             if let Some(track) = saved.as_ref() {

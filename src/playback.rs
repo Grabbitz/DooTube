@@ -93,7 +93,13 @@ impl AppDelegate {
         self.update_mini_player();
         if next
             && !self.mini_player_visible()
-            && !self.ivars().media.youtube_playback.borrow().video_id.is_empty()
+            && !self
+                .ivars()
+                .media
+                .youtube_playback
+                .borrow()
+                .video_id
+                .is_empty()
         {
             self.toggle_mini_player();
         }

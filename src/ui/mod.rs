@@ -11,9 +11,7 @@ use objc2_app_kit::{
     NSMenuItem, NSResponder, NSStackView, NSTableCellView, NSTextField, NSTrackingArea,
     NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{
-    MainThreadMarker, NSArray, NSObject, NSPoint, NSRect, NSSize, NSString,
-};
+use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint, NSRect, NSSize, NSString};
 use std::cell::RefCell;
 
 use crate::typography;

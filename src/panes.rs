@@ -100,7 +100,8 @@ impl AppDelegate {
         self.remember_music_track(&track);
         let artwork = track.artwork_url();
         let stale = ivars
-            .media.artwork
+            .media
+            .artwork
             .borrow()
             .as_ref()
             .is_some_and(|(url, _)| Some(url) != artwork.as_ref());
@@ -146,7 +147,8 @@ impl AppDelegate {
         let ivars = self.ivars();
         let thumb = playback.thumbnail_url();
         let stale = ivars
-            .media.youtube_artwork
+            .media
+            .youtube_artwork
             .borrow()
             .as_ref()
             .is_some_and(|(url, _)| Some(url) != thumb.as_ref());
@@ -166,7 +168,14 @@ impl AppDelegate {
 
     pub(crate) fn on_youtube_artwork(&self, url: &str, bytes: Vec<u8>) {
         let ivars = self.ivars();
-        if ivars.media.youtube_playback.borrow().thumbnail_url().as_deref() != Some(url) {
+        if ivars
+            .media
+            .youtube_playback
+            .borrow()
+            .thumbnail_url()
+            .as_deref()
+            != Some(url)
+        {
             return;
         }
         let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes))
