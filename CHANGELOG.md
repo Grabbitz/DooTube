@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.10 — 2027-01-01
+
+- Links embedded in text are excluded from search suggestions.
+- Switching between YouTube and Music clears old search suggestions.
+- Pressing Escape while previewing a suggestion restores the typed search.
+- Focusing an empty Search field shows recent searches.
+
 ## 0.10.9 — 2027-01-01
 
 - The toolbar adapts gradually as the window narrows. Search stays readable and YouTube and Music switch to icons without hiding toolbar actions.

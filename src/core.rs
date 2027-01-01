@@ -774,41 +774,68 @@ pub fn dootube_link_input(link: &str) -> Option<String> {
 /// an unsupported URL or bare domain must stay local while the user is editing.
 pub(crate) fn autocomplete_query(input: &str) -> Option<&str> {
     let query = input.trim();
-    let token = query.split_whitespace().next()?;
-    if query.contains("://") || token.starts_with("//") || token.starts_with("\\\\") {
-        return None;
+    // Keep the IDNA dot variants inside tokens; for example, 例え。テスト is a host.
+    let tokens = query.split(|ch: char| {
+        ch.is_whitespace()
+            || "\"'()<>{},;“”‘’«»‹›—–…、，；：！？（）［］｛｝「」『』〈〉《》【】".contains(ch)
+    });
+    (!query.is_empty()
+        && !query.contains("://")
+        && !tokens.filter(|token| !token.is_empty()).any(|token| {
+            looks_like_link(token, token == query)
+                // A colon can introduce a link in prose, not just a scheme or port.
+                || token
+                    .split_once(':')
+                    .is_some_and(|(_, tail)| looks_like_link(tail, false))
+        }))
+    .then_some(query)
+}
+
+fn looks_like_link(token: &str, whole_query: bool) -> bool {
+    if token
+        .strip_prefix("//")
+        .or_else(|| token.strip_prefix("\\\\"))
+        .is_some_and(|rest| !rest.is_empty())
+    {
+        return true;
     }
     if let Some((scheme, rest)) = token.split_once(':')
         && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
         && scheme
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
-        && (!rest.is_empty() || (token == query && is_link_scheme(scheme)))
+        && (!rest.is_empty() || (whole_query && is_link_scheme(scheme)))
     {
-        return None;
+        return true;
     }
 
-    // Ignore userinfo, the port and the URL path when looking for a scheme-less
-    // host. Require a dotted name or address rather than treating every word as a domain.
-    let authority = token.split(['/', '\\', '?', '#']).next()?;
-    let host_port = authority.rsplit('@').next()?;
-    let host = if host_port.starts_with('[') {
-        host_port
-            .find(']')
-            .map_or(host_port, |end| &host_port[..=end])
+    // Ignore userinfo, the port and the URL path when looking for a scheme-less host.
+    let authority = token
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = if let Some((address, _)) = host_port.split_once(']')
+        && address.starts_with('[')
+        && address.contains(':')
+    {
+        &host_port[..=address.len()]
     } else {
-        host_port.split(':').next()?
+        host_port
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['[', ']'])
     };
-    let host = host.trim_end_matches('.');
-    let looks_like_host = host.eq_ignore_ascii_case("localhost")
-        || (host.contains(['.', '[', '%', '\u{3002}', '\u{ff0e}', '\u{ff61}'])
+    let host = host.trim_end_matches(['.', '。', '．', '｡']);
+    host.eq_ignore_ascii_case("localhost")
+        || (host.contains(['.', '[', '%', '。', '．', '｡'])
             && match url::Host::parse(host) {
                 Ok(url::Host::Domain(name)) => name.trim_end_matches('.').contains('.'),
                 Ok(url::Host::Ipv4(_)) => host.parse::<std::net::Ipv4Addr>().is_ok(),
                 Ok(url::Host::Ipv6(_)) => true,
                 Err(_) => false,
-            });
-    (!looks_like_host).then_some(query)
+            })
 }
 
 /// YouTube's search suggestions for `query` (the public suggest service, as YouTube's own box uses).
@@ -1031,6 +1058,16 @@ mod tests {
             "127.0.0.1/path",
             "[::1]:8443/private",
             "localhost/private",
+            "ดูคลิปนี้ youtu.be/abc",
+            "ดูคลิปนี้:youtu.be/abc",
+            "ดูคลิปนี้「youtu.be/abc」เลย",
+            "ก่อนหน้า…“alice:secret@example.test:8443/private”",
+            "ดู［ข้อมูล］：［例え。テスト/private］",
+            "please open [example.test] later",
+            "inspect [::1]:8443/private next",
+            "open //youtu.be/abc next",
+            "read file:/private/notes and reply",
+            "send mailto:person@example.test later",
             " ",
         ] {
             assert_eq!(autocomplete_query(input), None, "sent {input:?}");
@@ -1041,16 +1078,21 @@ mod tests {
             ("http: status codes", "http: status codes"),
             ("version 3.14", "version 3.14"),
             ("3.14", "3.14"),
+            ("ประมาณ 3.14 (pi)", "ประมาณ 3.14 (pi)"),
+            ("ดูตอน 12:30", "ดูตอน 12:30"),
+            ("learn data: science", "learn data: science"),
+            ("คำค้น: แมวและสุนัข", "คำค้น: แมวและสุนัข"),
+            ("AC/DC live", "AC/DC live"),
             ("cats and dogs", "cats and dogs"),
         ] {
             assert_eq!(autocomplete_query(input), Some(query));
             assert_eq!(parse_input(input), Ok(Navigation::Search(query.into())));
         }
-        // Suppressing autocomplete doesn't change what Enter does with a bare domain.
-        assert_eq!(
-            parse_input("example.test"),
-            Ok(Navigation::Search("example.test".into()))
-        );
+        // Keeping embedded links out of autocomplete doesn't reinterpret Enter.
+        for input in ["example.test", "ดูคลิปนี้ youtu.be/abc", "ดูคลิปนี้:youtu.be/abc"]
+        {
+            assert_eq!(parse_input(input), Ok(Navigation::Search(input.into())));
+        }
     }
 
     #[test]

@@ -8,11 +8,11 @@ A native Mac app for YouTube and YouTube Music. Rust + AppKit chrome around the 
 
 **Upgrading from 0.10.1 or earlier?** Install the latest DMG or upgrade via Homebrew once. Then choose **DooTube → Check for Updates…** to read release notes, install a signed update and relaunch. Settings → General controls daily checks. Installation still requires your confirmation.
 
-## What's new in [0.10.7](../../releases/tag/v0.10.7)
+## What's new in [0.10.10](../../releases/tag/v0.10.10)
 
-- Change the app font in Settings → Appearance, including text on YouTube and YouTube Music, without reloading.
-- Appearance previews each section separately. Search suggestions stay in place while you type and show your recent searches when the field is empty.
-- Mini Player keeps its controls visible and keyboard-accessible, with a labeled Continue Listening button when playback stops.
+- Links in pasted text stay out of search suggestions, and switching between YouTube and Music clears the old suggestions.
+- Press Escape while previewing a suggestion to restore what you typed.
+- Focus an empty Search field to see your recent searches.
 
 ## YouTube tools in the Mac app
 
@@ -105,7 +105,7 @@ xattr -dr com.apple.quarantine /Applications/DooTube.app
 
 ## Build from source
 
-Requires Rust and Xcode Command Line Tools. The first build downloads and verifies the pinned Sparkle framework.
+Requires Rust 1.88 or later and Xcode Command Line Tools. The first build downloads and verifies the pinned Sparkle framework.
 
 ```sh
 ./scripts/run.sh                        # debug build and launch

@@ -65,6 +65,7 @@ impl AppDelegate {
             },
         );
         self.close_all_drawers();
+        self.hide_suggestions();
         if let Some(bar) = ivars.bar.get() {
             bar.set_mode(mode, true);
             let field = &bar.search;

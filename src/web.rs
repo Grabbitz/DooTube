@@ -398,22 +398,21 @@ pub fn parse_account_identity(response: &str) -> Option<AccountIdentity> {
                     .and_then(|header| run_text(header.get("email")))
             })
             .or(inherited_email);
-        if let Some(item) = value.get("accountItem") {
-            if item.get("isSelected").and_then(|value| value.as_bool()) == Some(true) {
-                if let Some(name) = run_text(item.get("accountName")) {
-                    let handle = run_text(item.get("channelHandle")).map(str::to_owned);
-                    let photo = item
-                        .pointer("/accountPhoto/thumbnails")
-                        .and_then(|thumbnails| thumbnails.as_array()?.last()?.get("url")?.as_str())
-                        .and_then(google_image_url);
-                    *selected = Some((
-                        name.to_owned(),
-                        handle,
-                        section_email.map(str::to_owned),
-                        photo,
-                    ));
-                }
-            }
+        if let Some(item) = value.get("accountItem")
+            && item.get("isSelected").and_then(|value| value.as_bool()) == Some(true)
+            && let Some(name) = run_text(item.get("accountName"))
+        {
+            let handle = run_text(item.get("channelHandle")).map(str::to_owned);
+            let photo = item
+                .pointer("/accountPhoto/thumbnails")
+                .and_then(|thumbnails| thumbnails.as_array()?.last()?.get("url")?.as_str())
+                .and_then(google_image_url);
+            *selected = Some((
+                name.to_owned(),
+                handle,
+                section_email.map(str::to_owned),
+                photo,
+            ));
         }
         match value {
             serde_json::Value::Array(values) => {

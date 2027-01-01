@@ -51,7 +51,7 @@ pub(crate) struct Suggestions {
     open: Cell<bool>,
     request: Cell<u64>,
     pending: Cell<Option<u64>>,
-    /// What the user typed; shown again when arrowing back above the list.
+    /// The literal query, restored when leaving an arrow-key preview.
     typed: RefCell<String>,
 }
 
@@ -304,7 +304,7 @@ impl AppDelegate {
     }
 
     /// Arrow keys move through the list, putting the suggestion in the field as YouTube does;
-    /// Escape closes it. Returns whether the key was handled.
+    /// Escape restores any previewed query and closes the list. Returns whether the key was handled.
     pub(crate) fn search_command(&self, command: Sel) -> bool {
         let ivars = self.ivars();
         let (Some(list), Some(bar)) = (ivars.suggestions.get(), ivars.bar.get()) else {
@@ -312,6 +312,9 @@ impl AppDelegate {
         };
         if command == sel!(cancelOperation:) && (list.is_visible() || list.pending.get().is_some())
         {
+            if list.selected.get().is_some() {
+                put_in_search(&bar.search, &list.typed.borrow());
+            }
             list.hide();
             return true;
         }

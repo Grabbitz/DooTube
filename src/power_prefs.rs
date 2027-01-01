@@ -132,14 +132,12 @@ fn validate(value: &Value) -> Result<(), String> {
     if let (Some(folders), Some(active)) = (
         obj.get("folders").and_then(Value::as_array),
         obj.get("activeFolder").and_then(Value::as_str),
-    ) {
-        if !active.is_empty()
-            && !folders
-                .iter()
-                .any(|f| f.get("name").and_then(Value::as_str) == Some(active))
-        {
-            return Err("Selected folder does not exist".into());
-        }
+    ) && !active.is_empty()
+        && !folders
+            .iter()
+            .any(|f| f.get("name").and_then(Value::as_str) == Some(active))
+    {
+        return Err("Selected folder does not exist".into());
     }
     Ok(())
 }

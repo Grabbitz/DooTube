@@ -713,17 +713,6 @@ define_class!(
     }
 
     unsafe impl NSControlTextEditingDelegate for AppDelegate {
-        #[unsafe(method(controlTextDidBeginEditing:))]
-        fn editing_started(&self, note: &NSNotification) {
-            if let Some(bar) = self.ivars().bar.get()
-                && note.object().is_some_and(|field| {
-                    std::ptr::eq(AsRef::<AnyObject>::as_ref(&*bar.search), &*field)
-                })
-            {
-                self.search_field_focused();
-                self.show_recent_searches();
-            }
-        }
         #[unsafe(method(controlTextDidChange:))]
         fn control_text_did_change(&self, notification: &NSNotification) {
             if notification.object().is_some_and(|field| self.is_palette_field(&field)) {
@@ -885,13 +874,19 @@ define_class!(
         #[unsafe(method(focusSearch:))]
         fn action_focus_search(&self, _sender: Option<&AnyObject>) {
             if let (Some(bar), Some(window)) = (self.ivars().bar.get(), self.ivars().window.get()) {
-                self.search_field_focused();
                 if self.toolbar_tucked() {
                     self.peek_toolbar(0.3);
                 }
-                // Also selects the text already there.
-                window.makeFirstResponder(Some(&bar.search));
-                self.show_recent_searches();
+                if let Some(editor) = bar.search.currentEditor() {
+                    // Focus is already in the field editor, so the focus hook won't run.
+                    editor.setSelectedRange(objc2_foundation::NSRange::new(
+                        0,
+                        editor.string().length(),
+                    ));
+                    self.search_field_focused();
+                } else {
+                    window.makeFirstResponder(Some(&bar.search));
+                }
             }
         }
         #[unsafe(method(showYouTube:))]
@@ -1286,6 +1281,7 @@ define_class!(
 impl AppDelegate {
     pub(crate) fn search_field_focused(&self) {
         self.close_drawers_for_search();
+        self.show_recent_searches();
     }
 
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
