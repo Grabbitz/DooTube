@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.9 — 2027-01-01
+
+- The toolbar adapts gradually as the window narrows. Search stays readable and YouTube and Music switch to icons without hiding toolbar actions.
+- Pasted links stay out of search suggestions, even when DooTube can’t open them. Editing disables previous suggestions immediately so a click or arrow key can’t submit an old result.
+- Focusing Search, including with ⌘L, closes open drawers without taking focus away from the search field.
+
 ## 0.10.8 — 2026-12-28
 
 - If DooTube crashes from an internal error, the reason is saved to `~/Library/Logs/DooTube/crash.log`. It stays on your Mac.

@@ -33,18 +33,7 @@ pub fn parse_input(input: &str) -> Result<Navigation, &'static str> {
             .unwrap_or_default();
         // "data: science course" is a search; a link has no spaces.
         let spaced = value.contains(char::is_whitespace);
-        if [
-            "javascript",
-            "file",
-            "data",
-            "mailto",
-            "http",
-            "https",
-            "ftp",
-        ]
-        .iter()
-        .any(|blocked| !spaced && scheme.eq_ignore_ascii_case(blocked))
-        {
+        if !spaced && is_link_scheme(scheme) {
             return Err("Only YouTube web links are supported.");
         }
         return Ok(Navigation::Search(value.to_owned()));
@@ -90,6 +79,21 @@ pub fn parse_input(input: &str) -> Result<Navigation, &'static str> {
         Navigation::Page(url)
     })
 }
+
+fn is_link_scheme(scheme: &str) -> bool {
+    [
+        "javascript",
+        "file",
+        "data",
+        "mailto",
+        "http",
+        "https",
+        "ftp",
+    ]
+    .iter()
+    .any(|name| scheme.eq_ignore_ascii_case(name))
+}
+
 pub fn is_supported_youtube_url(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     let host = host
@@ -766,6 +770,47 @@ pub fn dootube_link_input(link: &str) -> Option<String> {
     Some(rest.to_owned())
 }
 
+/// The text we may send to autocomplete. More conservative than submission: even
+/// an unsupported URL or bare domain must stay local while the user is editing.
+pub(crate) fn autocomplete_query(input: &str) -> Option<&str> {
+    let query = input.trim();
+    let token = query.split_whitespace().next()?;
+    if query.contains("://") || token.starts_with("//") || token.starts_with("\\\\") {
+        return None;
+    }
+    if let Some((scheme, rest)) = token.split_once(':')
+        && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        && scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+        && (!rest.is_empty() || (token == query && is_link_scheme(scheme)))
+    {
+        return None;
+    }
+
+    // Ignore userinfo, the port and the URL path when looking for a scheme-less
+    // host. Require a dotted name or address rather than treating every word as a domain.
+    let authority = token.split(['/', '\\', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let host = if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map_or(host_port, |end| &host_port[..=end])
+    } else {
+        host_port.split(':').next()?
+    };
+    let host = host.trim_end_matches('.');
+    let looks_like_host = host.eq_ignore_ascii_case("localhost")
+        || (host.contains(['.', '[', '%', '\u{3002}', '\u{ff0e}', '\u{ff61}'])
+            && match url::Host::parse(host) {
+                Ok(url::Host::Domain(name)) => name.trim_end_matches('.').contains('.'),
+                Ok(url::Host::Ipv4(_)) => host.parse::<std::net::Ipv4Addr>().is_ok(),
+                Ok(url::Host::Ipv6(_)) => true,
+                Err(_) => false,
+            });
+    (!looks_like_host).then_some(query)
+}
+
 /// YouTube's search suggestions for `query` (the public suggest service, as YouTube's own box uses).
 pub fn suggestions_url(query: &str) -> Url {
     Url::parse_with_params(
@@ -963,6 +1008,51 @@ mod tests {
         assert_eq!(parse_suggestions(b"<html>"), None);
         assert!(suggestions_url("a b&c").as_str().ends_with("q=a+b%26c"));
     }
+    #[test]
+    fn autocomplete_keeps_links_local_without_reinterpreting_searches() {
+        for input in [
+            "  https://alice:secret@youtube.com/watch?v=abc  ",
+            "https://example.com/private?token=123",
+            "ftp://example.net/file",
+            "file:/private/notes",
+            "data:text/plain,secret",
+            "custom+scheme:private",
+            "http:",
+            "//youtu.be/abc?t=3",
+            "M.YouTube.com/watch?v=abc",
+            "www.youtube-nocookie.com/embed/abc",
+            "youtu.be/abc",
+            "YouTube.com",
+            "example.test",
+            "example.test:8443/private",
+            "alice:secret@example.test/private",
+            "alice@example.test/private",
+            "例え。テスト/private",
+            "127.0.0.1/path",
+            "[::1]:8443/private",
+            "localhost/private",
+            " ",
+        ] {
+            assert_eq!(autocomplete_query(input), None, "sent {input:?}");
+        }
+        for (input, query) in [
+            (" data: science ", "data: science"),
+            ("File: the movie", "File: the movie"),
+            ("http: status codes", "http: status codes"),
+            ("version 3.14", "version 3.14"),
+            ("3.14", "3.14"),
+            ("cats and dogs", "cats and dogs"),
+        ] {
+            assert_eq!(autocomplete_query(input), Some(query));
+            assert_eq!(parse_input(input), Ok(Navigation::Search(query.into())));
+        }
+        // Suppressing autocomplete doesn't change what Enter does with a bare domain.
+        assert_eq!(
+            parse_input("example.test"),
+            Ok(Navigation::Search("example.test".into()))
+        );
+    }
+
     #[test]
     fn accepts_search_and_supported_youtube_pages_and_video_links() {
         assert_eq!(

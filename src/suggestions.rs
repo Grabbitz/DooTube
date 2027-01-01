@@ -108,7 +108,7 @@ impl Suggestions {
 
     pub fn hide(&self) {
         self.pending.set(None);
-        self.select(None);
+        self.invalidate_rows();
         if !self.open.replace(false) {
             self.root.setHidden(true);
             return;
@@ -125,6 +125,20 @@ impl Suggestions {
                 }
             },
         );
+    }
+
+    fn invalidate_rows(&self) {
+        self.select(None);
+        let mut items = self.items.borrow_mut();
+        for row in self.rows.borrow().iter().take(items.len()) {
+            if let Some(button) = row
+                .contentView()
+                .and_then(|view| view.downcast::<NSButton>().ok())
+            {
+                button.setEnabled(false);
+            }
+        }
+        items.clear();
     }
 
     fn select(&self, row: Option<usize>) {
@@ -160,10 +174,13 @@ impl AppDelegate {
             return;
         };
         let empty = text.trim().is_empty();
-        list.request.set(list.request.get().wrapping_add(1));
-        list.pending.set((!empty).then(|| list.request.get()));
+        let request = core::autocomplete_query(&text).map(|_| {
+            let next = list.request.get().wrapping_add(1);
+            list.request.set(next);
+            next
+        });
+        list.pending.set(request);
         *list.typed.borrow_mut() = text;
-        list.select(None);
         unsafe {
             let _: () = msg_send![<NSObject as ClassType>::class(),
                 cancelPreviousPerformRequestsWithTarget: self,
@@ -171,11 +188,16 @@ impl AppDelegate {
         }
         if empty {
             self.show_search_rows(list, list.recent.borrow().clone(), true);
-        } else {
+        } else if request.is_some() {
+            // Keep the panel in place while the new query is pending, but neither
+            // the old buttons nor their keyboard selection can submit anything.
+            list.invalidate_rows();
             unsafe {
                 let _: () = msg_send![self, performSelector: sel!(requestSuggestions:),
                     withObject: Option::<&AnyObject>::None, afterDelay: 0.1f64];
             }
+        } else {
+            list.hide();
         }
     }
 
@@ -184,7 +206,7 @@ impl AppDelegate {
             && bar.search.currentEditor().is_some()
             && let Some(request) = list.pending.get()
         {
-            let url = core::suggestions_url(&list.typed.borrow());
+            let url = core::suggestions_url(list.typed.borrow().trim());
             std::thread::spawn(move || {
                 let body = download(url.as_str());
                 on_main(move |this| this.on_suggestions(request, body.as_deref()));
@@ -200,15 +222,13 @@ impl AppDelegate {
         if bar.search.currentEditor().is_none() {
             return;
         }
-        let Some(items) = finish_reply(&list.pending, request, &list.typed.borrow(), body) else {
+        let Some(items) = finish_reply(&list.pending, request, list.typed.borrow().trim(), body)
+        else {
             return;
         };
         if items.is_empty() {
-            if list.selected.get().is_some() {
-                put_in_search(&bar.search, &list.typed.borrow());
-            }
             list.hide();
-        } else if list.selected.get().is_none() {
+        } else {
             self.show_search_rows(list, items, false);
         }
     }
@@ -262,6 +282,7 @@ impl AppDelegate {
             {
                 button.setTitle(&ns(item));
                 button.setImage(icon.as_deref());
+                button.setEnabled(true);
             }
             row.setHidden(item.is_none());
         }
@@ -294,10 +315,10 @@ impl AppDelegate {
             list.hide();
             return true;
         }
-        if !list.is_visible() {
+        let count = list.items.borrow().len();
+        if count == 0 {
             return false;
         }
-        let count = list.items.borrow().len();
         let next = match (command, list.selected.get()) {
             (c, None) if c == sel!(moveDown:) => Some(0),
             (c, Some(row)) if c == sel!(moveDown:) => Some((row + 1).min(count - 1)),
@@ -405,6 +426,19 @@ mod tests {
             None
         );
         assert_eq!(request(b""), None);
+    }
+
+    #[test]
+    fn dismissed_and_retyped_queries_ignore_successful_late_replies() {
+        let reply = Some(r#"["cats",["cats and dogs"]]"#);
+        let pending = Cell::new(None);
+        assert_eq!(finish_reply(&pending, 1, "cats", reply), None);
+        pending.set(Some(2));
+        assert_eq!(finish_reply(&pending, 1, "cats", reply), None);
+        assert_eq!(
+            finish_reply(&pending, 2, "cats", reply).unwrap(),
+            ["cats and dogs"]
+        );
     }
 
     #[test]

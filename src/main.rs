@@ -605,6 +605,19 @@ define_class!(
                 self.on_mini_player_moved();
             }
         }
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, notification: &NSNotification) {
+            let ivars = self.ivars();
+            if let Some(window) = ivars.window.get()
+                && notification.object().is_some_and(|object| {
+                    std::ptr::eq(AsRef::<AnyObject>::as_ref(&**window), &*object)
+                })
+                && let Some(bar) = ivars.bar.get()
+                && let Some(content) = window.contentView()
+            {
+                bar.set_window_width(content.bounds().size.width);
+            }
+        }
         #[unsafe(method(windowDidMiniaturize:))]
         fn window_did_miniaturize(&self, _notification: &NSNotification) {
             self.on_window_minimize();
@@ -703,8 +716,11 @@ define_class!(
         #[unsafe(method(controlTextDidBeginEditing:))]
         fn editing_started(&self, note: &NSNotification) {
             if let Some(bar) = self.ivars().bar.get()
-                && note.object().is_some_and(|obj| obj.downcast_ref::<objc2_app_kit::NSSearchField>().is_some_and(|field| std::ptr::eq(field,&*bar.search)))
+                && note.object().is_some_and(|field| {
+                    std::ptr::eq(AsRef::<AnyObject>::as_ref(&*bar.search), &*field)
+                })
             {
+                self.search_field_focused();
                 self.show_recent_searches();
             }
         }
@@ -869,9 +885,8 @@ define_class!(
         #[unsafe(method(focusSearch:))]
         fn action_focus_search(&self, _sender: Option<&AnyObject>) {
             if let (Some(bar), Some(window)) = (self.ivars().bar.get(), self.ivars().window.get()) {
+                self.search_field_focused();
                 if self.toolbar_tucked() {
-                    // Their dimming would cover the floating bar.
-                    self.close_all_drawers();
                     self.peek_toolbar(0.3);
                 }
                 // Also selects the text already there.
@@ -1269,6 +1284,10 @@ define_class!(
 );
 
 impl AppDelegate {
+    pub(crate) fn search_field_focused(&self) {
+        self.close_drawers_for_search();
+    }
+
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(AppIvars {
             window: OnceCell::new(),

@@ -269,6 +269,9 @@ impl AppDelegate {
         window.center();
         window.setFrameUsingName(ns_string!("DooTubeMainWindow"));
         window.setFrameAutosaveName(ns_string!("DooTubeMainWindow"));
+        if let Some(bar) = self.ivars().bar.get() {
+            bar.set_window_width(content.bounds().size.width);
+        }
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
         let ivars = self.ivars();
@@ -313,12 +316,24 @@ impl AppDelegate {
     }
 
     pub(crate) fn close_all_drawers(&self) {
-        self.set_queue_visible(false);
+        self.dismiss_drawers(true);
+    }
+
+    pub(crate) fn close_drawers_for_search(&self) {
+        self.dismiss_drawers(false);
+    }
+
+    fn dismiss_drawers(&self, restore_focus: bool) {
+        self.set_queue_visibility(false, restore_focus);
         self.set_bookmarks_visible(false);
         self.set_lyrics_visible(false);
     }
 
     pub(crate) fn set_queue_visible(&self, visible: bool) {
+        self.set_queue_visibility(visible, true);
+    }
+
+    fn set_queue_visibility(&self, visible: bool, restore_focus: bool) {
         if visible {
             self.cancel_auto_next();
             self.set_bookmarks_visible(false);
@@ -339,7 +354,7 @@ impl AppDelegate {
             if let (Some(window), Some(table)) = (ivars.window.get(), ivars.sidebar.get()) {
                 window.makeFirstResponder(Some(table));
             }
-        } else if was_visible {
+        } else if was_visible && restore_focus {
             if let (Some(window), Some(bar)) = (ivars.window.get(), ivars.bar.get())
                 && !self.toolbar_tucked()
             {

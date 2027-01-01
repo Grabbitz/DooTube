@@ -1,11 +1,13 @@
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSControl, NSEvent, NSFontWeightMedium,
-    NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSLayoutConstraint,
-    NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView, NSTextAlignment,
-    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSEvent,
+    NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSImageScaling, NSImageSymbolConfiguration,
+    NSLayoutConstraint, NSLayoutConstraintOrientation, NSResponder, NSSearchField, NSStackView,
+    NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize, ns_string,
+};
 use objc2_quartz_core::CALayer;
 use std::cell::Cell;
 
@@ -111,6 +113,9 @@ pub struct CinemaBar {
     float: Retained<NSBox>,
     pub hide: Retained<NSButton>,
     search_margins: [Retained<NSLayoutConstraint>; 2],
+    segment_widths: [Retained<NSLayoutConstraint>; 2],
+    layout_progress: Cell<f64>,
+    compact_spacing: Cell<bool>,
     nav: Retained<NSStackView>,
     save_pill: Retained<HoverBox>,
     pip_pill: Retained<HoverBox>,
@@ -133,6 +138,12 @@ pub struct CinemaBar {
 pub const HEIGHT: f64 = 52.;
 const CONTROL_HEIGHT: f64 = 34.;
 const CONTROL_RADIUS: f64 = 8.;
+// Stagger changes on opposite sides of search so their pixel rounding cannot
+// add up to more than the space gained in a single resize step.
+const EXPANSION_START: f64 = 820.;
+const SEGMENTS_END: f64 = 1050.;
+const EXPANSION_END: f64 = 1180.;
+const NARROW_SEGMENT_WIDTH: f64 = 38.;
 const SEGMENT_WIDTH: f64 = 84.;
 const SEGMENT_INSET: f64 = 2.;
 const FLOAT_RADIUS: f64 = 13.;
@@ -156,8 +167,14 @@ impl CinemaBar {
         nav.addArrangedSubview(&hover_pill(mtm, &back));
         nav.addArrangedSubview(&hover_pill(mtm, &forward));
 
-        let youtube = mode_button(mtm, "YouTube", "play.fill");
+        let youtube = mode_button(mtm, "YouTube", "play.rectangle.fill");
         let music = mode_button(mtm, "Music", "music.note");
+        let segment_widths = [&youtube, &music].map(|button| {
+            button
+                .widthAnchor()
+                .constraintEqualToConstant(SEGMENT_WIDTH)
+        });
+        activate(&segment_widths);
         let modes = horizontal(mtm, 0.);
         modes.addArrangedSubview(&youtube);
         modes.addArrangedSubview(&music);
@@ -205,9 +222,6 @@ impl CinemaBar {
 
         // The field draws nothing itself; its containing surface is the visible control.
         let search = FocusSearchField::new(mtm).into_super();
-        search.setPlaceholderString(Some(&ns("Search YouTube")));
-        search.setToolTip(Some(&ns("Search YouTube")));
-        search.setAccessibilityLabel(Some(&ns("Search YouTube")));
         typography::regular(&search, 14.5);
         search.setBezeled(false);
         search.setDrawsBackground(false);
@@ -304,10 +318,10 @@ impl CinemaBar {
                 .constraintLessThanOrEqualToAnchor_constant(&right.leadingAnchor(), -16.),
         ];
         activate(&search_margins);
-        // At the narrowest window sizes, give up search space before clipping a segment.
+        // Prefer a usable typing area without imposing a larger window minimum.
         let search_min = search_frame
             .widthAnchor()
-            .constraintGreaterThanOrEqualToConstant(140.);
+            .constraintGreaterThanOrEqualToConstant(160.);
         search_min.setPriority(740.);
         for view in [&search as &NSView, &search_frame] {
             view.setContentCompressionResistancePriority_forOrientation(
@@ -394,6 +408,9 @@ impl CinemaBar {
             float,
             hide,
             search_margins,
+            segment_widths,
+            layout_progress: Cell::new(1.),
+            compact_spacing: Cell::new(false),
             nav,
             save_pill,
             pip_pill,
@@ -428,9 +445,7 @@ impl CinemaBar {
             0.
         };
         motion::layers(duration, || {
-            let x = SEGMENT_WIDTH * if youtube_on { 0.5 } else { 1.5 };
-            self.indicator
-                .setPosition(NSPoint::new(x, CONTROL_HEIGHT / 2.));
+            self.position_indicator(segment_width(self.layout_progress.get()));
         });
         self.youtube.setAccessibilityLabel(Some(&ns(if youtube_on {
             "YouTube, selected"
@@ -443,10 +458,31 @@ impl CinemaBar {
             "Music"
         })));
         self.tint_modes();
-        let placeholder = ns(mode.search_placeholder());
-        self.search.setPlaceholderString(Some(&placeholder));
-        self.search.setAccessibilityLabel(Some(&placeholder));
-        self.search.setToolTip(Some(&placeholder));
+        self.sync_search_labels();
+    }
+
+    fn position_indicator(&self, segment_width: f64) {
+        let segment_center = if self.current_mode.get() == Mode::YouTube {
+            0.5
+        } else {
+            1.5
+        };
+        self.indicator.setPosition(NSPoint::new(
+            segment_width * segment_center,
+            CONTROL_HEIGHT / 2.,
+        ));
+    }
+
+    fn sync_search_labels(&self) {
+        let detail = ns(self.current_mode.get().search_placeholder());
+        let placeholder = if self.layout_progress.get() < SEGMENTS_PROGRESS {
+            ns_string!("Search")
+        } else {
+            &detail
+        };
+        self.search.setPlaceholderString(Some(placeholder));
+        self.search.setAccessibilityLabel(Some(&detail));
+        self.search.setToolTip(Some(&detail));
     }
 
     fn tint_modes(&self) {
@@ -606,10 +642,63 @@ impl CinemaBar {
         self.hide.setAccessibilityLabel(Some(&ns(title)));
     }
 
+    /// Share extra space with the toolbar controls without replacing the search editor.
+    pub(crate) fn set_window_width(&self, width: f64) {
+        let progress =
+            ((width - EXPANSION_START) / (EXPANSION_END - EXPANSION_START)).clamp(0., 1.);
+        let previous = self.layout_progress.replace(progress);
+        if previous == progress {
+            return;
+        }
+
+        let width = segment_width(progress);
+        for constraint in &self.segment_widths {
+            constraint.setConstant(width);
+        }
+        // A selection slide started at the previous segment width must not outlive the resize.
+        self.indicator.removeAnimationForKey(ns_string!("position"));
+        motion::layers(0., || {
+            let mut bounds = self.indicator.bounds();
+            bounds.size.width = width - 2. * SEGMENT_INSET;
+            self.indicator.setBounds(bounds);
+            self.position_indicator(width);
+        });
+        if !self.compact_spacing.get() {
+            self.apply_spacing(spacing_progress(progress));
+        }
+
+        // Reveal the labels only once the buttons have their full width.
+        let narrow = progress < SEGMENTS_PROGRESS;
+        if narrow != (previous < SEGMENTS_PROGRESS) {
+            let position = if narrow {
+                NSCellImagePosition::ImageOnly
+            } else {
+                NSCellImagePosition::ImageLeading
+            };
+            let configuration = mode_symbol_configuration(narrow);
+            for button in [&self.youtube, &self.music] {
+                button.setImagePosition(position);
+                button.setSymbolConfiguration(Some(&configuration));
+            }
+            self.sync_search_labels();
+        }
+    }
+
     pub fn set_compact(&self, compact: bool) {
-        self.left.setSpacing(if compact { 6. } else { 12. });
-        self.actions.setSpacing(if compact { 2. } else { 6. });
-        let margin = if compact { 8. } else { 16. };
+        let progress = self.layout_progress.get();
+        if self.compact_spacing.replace(compact) != compact && progress > 0. {
+            self.apply_spacing(if compact {
+                0.
+            } else {
+                spacing_progress(progress)
+            });
+        }
+    }
+
+    fn apply_spacing(&self, progress: f64) {
+        self.left.setSpacing(6. + 6. * progress);
+        self.actions.setSpacing(2. + 4. * progress);
+        let margin = 8. + 8. * progress;
         self.search_margins[0].setConstant(margin);
         self.search_margins[1].setConstant(-margin);
     }
@@ -640,29 +729,39 @@ fn horizontal(mtm: MainThreadMarker, spacing: f64) -> Retained<NSStackView> {
     stack
 }
 
+const SEGMENTS_PROGRESS: f64 = (SEGMENTS_END - EXPANSION_START) / (EXPANSION_END - EXPANSION_START);
+
+fn segment_width(progress: f64) -> f64 {
+    NARROW_SEGMENT_WIDTH
+        + (SEGMENT_WIDTH - NARROW_SEGMENT_WIDTH) * (progress / SEGMENTS_PROGRESS).min(1.)
+}
+
+fn spacing_progress(progress: f64) -> f64 {
+    ((progress - SEGMENTS_PROGRESS) / (1. - SEGMENTS_PROGRESS)).max(0.)
+}
+
+fn mode_symbol_configuration(narrow: bool) -> Retained<NSImageSymbolConfiguration> {
+    NSImageSymbolConfiguration::configurationWithPointSize_weight(
+        if narrow { 17. } else { 11. },
+        unsafe { NSFontWeightSemibold },
+    )
+}
+
 fn mode_button(mtm: MainThreadMarker, title: &str, icon: &str) -> Retained<NSButton> {
     let button = PressButton::new(mtm).into_super();
     button.setBordered(false);
     button.setTitle(&ns(title));
     button.setImage(symbol(icon, title).as_deref());
-    button.setImagePosition(objc2_app_kit::NSCellImagePosition::ImageLeading);
+    button.setImagePosition(NSCellImagePosition::ImageLeading);
     button.setImageHugsTitle(true);
-    let weight = unsafe { NSFontWeightSemibold };
-    button.setSymbolConfiguration(Some(
-        &NSImageSymbolConfiguration::configurationWithPointSize_weight(11., weight),
-    ));
+    button.setSymbolConfiguration(Some(&mode_symbol_configuration(false)));
     typography::set(&button, 13., typography::Style::Semibold);
     button.setToolTip(Some(&ns(title)));
     button.setAccessibilityLabel(Some(&ns(title)));
     button.setTranslatesAutoresizingMaskIntoConstraints(false);
-    activate(&[
-        button
-            .widthAnchor()
-            .constraintEqualToConstant(SEGMENT_WIDTH),
-        button
-            .heightAnchor()
-            .constraintEqualToConstant(CONTROL_HEIGHT),
-    ]);
+    activate(&[button
+        .heightAnchor()
+        .constraintEqualToConstant(CONTROL_HEIGHT)]);
     button
 }
 
@@ -797,6 +896,10 @@ define_class!(
             let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
             if became {
                 self.update_border(true);
+                let target = self.target();
+                if let Some(delegate) = target.and_then(|target| target.downcast::<crate::AppDelegate>().ok()) {
+                    delegate.search_field_focused();
+                }
             }
             became
         }
